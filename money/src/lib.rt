@@ -10,9 +10,10 @@
 
 use core::cmp::Ordering;
 
-ghost { from Rattle.fin_money.specs.Rounding use RoundMode, round_div };
+ghost { use Rattle.fin_money.specs.Rounding as R };
 ghost { from Rattle.fin_money.specs use ValueEq };
-ghost { from RattleIntegers.Integer use floor_div, modulo, pos };
+ghost { from Rattle.fin_money.types use Money, Down, Up, TowardsZero, AwayFromZero, HalfUp, HalfDown, HalfEven, HalfOdd, HalfTowardsZero, HalfAwayFromZero };
+ghost { from RattleIntegers.Integer use floor_div, magnitude, modulo, pos };
 
 /// Errors returned by verified financial operations.
 #[derive(Copy, Clone, PartialEq, Eq, Debug)]
@@ -145,7 +146,16 @@ pub fn pow_i128(base: u8, exp: u8) -> Result<i128, FinError>
 /// - Result satisfies `round_div_error_bound`: strictly within `< 1` unit of the exact rational quotient.
 /// - On exact multiples (`num % den == 0`), all 10 modes agree identically.
 #[total]
-pub fn div_round(num: i128, den: i128, mode: RoundingMode) -> Result<i128, FinError> {
+pub fn div_round(num: i128, den: i128, mode: RoundingMode) -> Result<i128, FinError>
+    ensures {
+        (q : ℤ) → result ≡ Ok q →
+        (pos 0 <ℤ den) × (q ≡ R.round_div (elim mode [
+            Down ↦ R.Down | Up ↦ R.Up | TowardsZero ↦ R.TowardsZero | AwayFromZero ↦ R.AwayFromZero
+          | HalfUp ↦ R.HalfUp | HalfDown ↦ R.HalfDown | HalfEven ↦ R.HalfEven | HalfOdd ↦ R.HalfOdd
+          | HalfTowardsZero ↦ R.HalfTowardsZero | HalfAwayFromZero ↦ R.HalfAwayFromZero
+        ]) num (magnitude den))
+    }
+{
     if den <= 0 {
         return Err(FinError::InvalidDivisor);
     }
@@ -280,7 +290,16 @@ impl Money {
     /// Transform scale cleanly: upscaling multiplies by exact `base^(new - old)`,
     /// downscaling uses verified `div_round` with bounded `< 1` unit error.
     #[total]
-    pub fn transform_scale(&self, new_scale: u8, mode: RoundingMode) -> Result<Money, FinError> {
+    pub fn transform_scale(&self, new_scale: u8, mode: RoundingMode) -> Result<Money, FinError>
+        ensures {
+            (m : Money) → result ≡ Ok m →
+            (m.scale ≡ new_scale)
+            × (m.currency ≡ self.now.currency)
+            × (self.now.scale ≤ new_scale →
+                (m.amount ≡ self.now.amount *ℤ pos (self.now.currency.base ^ (new_scale - self.now.scale)))
+                × ValueEq self.now.currency.base self.now.amount self.now.scale m.amount m.scale)
+        }
+    {
         if new_scale > 18 {
             return Err(FinError::InvalidScale);
         }
@@ -313,7 +332,23 @@ impl Money {
 
     /// Normalize two same-currency monetary values to their maximum scale with exact value preservation.
     #[total]
-    pub fn normalize_pair(a: Money, b: Money) -> Result<(Money, Money), FinError> {
+    pub fn normalize_pair(a: Money, b: Money) -> Result<(Money, Money), FinError>
+        ensures {
+            (p : Money × Money) → result ≡ Ok p →
+            (p.0.scale ≡ p.1.scale)
+            × (a.scale ≤ p.0.scale)
+            × (b.scale ≤ p.1.scale)
+            × (p.0.currency ≡ a.currency)
+            × (p.1.currency ≡ b.currency)
+            × (a.currency.code ≡ b.currency.code)
+            × (a.currency.base ≡ b.currency.base)
+            × (a.currency.exponent ≡ b.currency.exponent)
+            × (p.0.amount ≡ a.amount *ℤ pos (a.currency.base ^ (p.0.scale - a.scale)))
+            × (p.1.amount ≡ b.amount *ℤ pos (b.currency.base ^ (p.1.scale - b.scale)))
+            × ValueEq a.currency.base a.amount a.scale p.0.amount p.0.scale
+            × ValueEq b.currency.base b.amount b.scale p.1.amount p.1.scale
+        }
+    {
         if a.currency.code != b.currency.code
             || a.currency.base != b.currency.base
             || a.currency.exponent != b.currency.exponent
@@ -340,7 +375,16 @@ impl Money {
 
     /// Exact checked addition across scales (same currency required).
     #[total]
-    pub fn add(self, other: Money) -> Result<Money, FinError> {
+    pub fn add(self, other: Money) -> Result<Money, FinError>
+        ensures {
+            (m : Money) → result ≡ Ok m →
+            (m.currency ≡ self.currency)
+            × (self.scale ≤ m.scale)
+            × (other.scale ≤ m.scale)
+            × (m.amount ≡ self.amount *ℤ pos (self.currency.base ^ (m.scale - self.scale))
+                         +ℤ other.amount *ℤ pos (other.currency.base ^ (m.scale - other.scale)))
+        }
+    {
         let (a, b) = match Money::normalize_pair(self, other) {
             Ok(p) => p,
             Err(e) => return Err(e),
@@ -353,7 +397,16 @@ impl Money {
 
     /// Exact checked subtraction across scales (same currency required).
     #[total]
-    pub fn sub(self, other: Money) -> Result<Money, FinError> {
+    pub fn sub(self, other: Money) -> Result<Money, FinError>
+        ensures {
+            (m : Money) → result ≡ Ok m →
+            (m.currency ≡ self.currency)
+            × (self.scale ≤ m.scale)
+            × (other.scale ≤ m.scale)
+            × (m.amount ≡ self.amount *ℤ pos (self.currency.base ^ (m.scale - self.scale))
+                         -ℤ other.amount *ℤ pos (other.currency.base ^ (m.scale - other.scale)))
+        }
+    {
         let (a, b) = match Money::normalize_pair(self, other) {
             Ok(p) => p,
             Err(e) => return Err(e),
@@ -366,7 +419,12 @@ impl Money {
 
     /// Exact integer multiplication (preserves scale, never overflows silently).
     #[total]
-    pub fn mul_int(self, factor: i128) -> Result<Money, FinError> {
+    pub fn mul_int(self, factor: i128) -> Result<Money, FinError>
+        ensures {
+            (m : Money) → result ≡ Ok m →
+            (m.amount ≡ self.amount *ℤ factor) × (m.scale ≡ self.scale) × (m.currency ≡ self.currency)
+        }
+    {
         let Some(prod) = self.amount.checked_mul(factor) else {
             return Err(FinError::Overflow);
         };
@@ -424,7 +482,13 @@ impl Money {
 
     /// Trim redundant trailing zeros down to `currency.exponent`, preserving exact rational value.
     #[total]
-    pub fn trim_scale(self) -> Money {
+    pub fn trim_scale(self) -> Money
+        ensures {
+            (result.currency ≡ self.currency)
+            × (result.scale ≤ self.scale)
+            × ValueEq self.currency.base self.amount self.scale result.amount result.scale
+        }
+    {
         let base: i128 = i128::from(self.currency.base);
         let mut amt = self.amount;
         let mut sc = self.scale;
@@ -483,7 +547,12 @@ impl Money {
 
     /// Split into `(major, minor)` units such that `major * base^scale + minor == self.amount`.
     #[total]
-    pub fn to_units(self) -> Result<(i128, i128), FinError> {
+    pub fn to_units(self) -> Result<(i128, i128), FinError>
+        ensures {
+            (u : ℤ × ℤ) → result ≡ Ok u →
+            u.0 *ℤ pos (self.currency.base ^ self.scale) +ℤ u.1 ≡ self.amount
+        }
+    {
         let factor = match pow_i128(self.currency.base, self.scale) {
             Ok(f) => f,
             Err(e) => return Err(e),

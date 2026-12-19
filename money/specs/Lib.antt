@@ -6,10 +6,10 @@
 pub mod Sums
 pub mod Rounding
 
-from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌-◌, ◌^◌, ◌≤◌
-from RattleIntegers.Integer use pos, ℤ, ◌*ℤ◌
+from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from RattleIntegers.Integer use negative_part, pos, positive_part, ℤ, ◌*ℤ◌
 from RattleIntegers.Proofs.Integer use eq_of_parts, negative_part-mul, positive_part-mul
-from native.Nat use pow-add
+from native.Nat use mul-div_cancel, pow-add
 from std.Path use ap, sym, ◌∙◌, ◌≡◌
 
 -- Exact rational value equivalence for two monetary amounts in the same currency base:
@@ -17,6 +17,12 @@ from std.Path use ap, sym, ◌∙◌, ◌≡◌
 abbrev pub ValueEq : ℕ → ℤ → ℕ → ℤ → ℕ → Type 0
 ValueEq base amt1 scale1 amt2 scale2 =
     amt1 *ℤ pos (base ^ scale2) ≡ amt2 *ℤ pos (base ^ scale1)
+
+pub mul_one_right : (a : ℤ) → a *ℤ pos 1 ≡ a
+mul_one_right a = eq_of_parts _ _ (simp (positive_part-mul, negative_part-mul) omega)
+
+pub pow_self_sub : (b s : ℕ) → b ^ (s - s) ≡ 1
+pow_self_sub b s = let z : s - s ≡ 0 = omega in ap (λ k. b ^ k) z ∙ grind
 
 *ℤ_assoc_nat : (a : ℤ) (m n : ℕ) → (a *ℤ pos m) *ℤ pos n ≡ a *ℤ pos (m * n)
 *ℤ_assoc_nat a m n =
@@ -31,3 +37,42 @@ upscale_preserves_value base s1 s2 amt le =
     let pow_eq : base ^ (s2 - s1) * base ^ s1 ≡ base ^ s2 =
       sym (pow-add base (s2 - s1) s1) ∙ ap (λ k. base ^ k) split in
     sym (ap (λ k. amt *ℤ pos k) pow_eq) ∙ sym (*ℤ_assoc_nat amt (base ^ (s2 - s1)) (base ^ s1))
+
+mul_cancel_nat : (a b k : ℕ) → 0 < k → a * k ≡ b * k → a ≡ b
+mul_cancel_nat a b k k_pos eq =
+    sym (mul-div_cancel a k_pos) ∙ ap (λ z. z / k) eq ∙ mul-div_cancel b k_pos
+
+mul_cancel_pos : (x y : ℤ) (b : ℕ) → 0 < b → x *ℤ pos b ≡ y *ℤ pos b → x ≡ y
+mul_cancel_pos x y b b_pos eq =
+    let p_eq : positive_part x * b ≡ positive_part y * b =
+      omega only (positive_part-mul x (pos b), positive_part-mul y (pos b), ap positive_part eq) in
+    let n_eq : negative_part x * b ≡ negative_part y * b =
+      omega only (negative_part-mul x (pos b), negative_part-mul y (pos b), ap negative_part eq) in
+    let px : positive_part x ≡ positive_part y = mul_cancel_nat _ _ b b_pos p_eq in
+    let nx : negative_part x ≡ negative_part y = mul_cancel_nat _ _ b b_pos n_eq in
+    eq_of_parts x y (omega only (px, nx))
+
+-- Downscaling an exact multiple by one factor of `base` preserves exact rational value.
+pub trim_step_preserves_value : (base s0 sc : ℕ) (amt0 amt q : ℤ)
+    → 0 < base
+    → 0 < sc
+    → q *ℤ pos base ≡ amt
+    → ValueEq base amt0 s0 amt sc
+    → ValueEq base amt0 s0 q (sc - 1)
+trim_step_preserves_value base s0 sc amt0 amt q b_pos sc_pos q_mul veq =
+    let sc_split : (sc - 1) + 1 ≡ sc = omega in
+    let base_pow1 : base ≡ base ^ 1 = grind in
+    let comm_base : base * base ^ s0 ≡ base ^ s0 * base = grind in
+    let pow_step : base ^ (sc - 1) * base ≡ base ^ sc =
+      ap (λ m. base ^ (sc - 1) * m) base_pow1
+        ∙ sym (pow-add base (sc - 1) 1)
+        ∙ ap (λ k. base ^ k) sc_split in
+    let lhs : (amt0 *ℤ pos (base ^ (sc - 1))) *ℤ pos base ≡ amt0 *ℤ pos (base ^ sc) =
+      *ℤ_assoc_nat amt0 (base ^ (sc - 1)) base ∙ ap (λ k. amt0 *ℤ pos k) pow_step in
+    let rhs_comm : (q *ℤ pos base) *ℤ pos (base ^ s0) ≡ (q *ℤ pos (base ^ s0)) *ℤ pos base =
+      *ℤ_assoc_nat q base (base ^ s0)
+        ∙ ap (λ k. q *ℤ pos k) comm_base
+        ∙ sym (*ℤ_assoc_nat q (base ^ s0) base) in
+    let both : (amt0 *ℤ pos (base ^ (sc - 1))) *ℤ pos base ≡ (q *ℤ pos (base ^ s0)) *ℤ pos base =
+      lhs ∙ veq ∙ ap (λ a. a *ℤ pos (base ^ s0)) (sym q_mul) ∙ rhs_comm in
+    mul_cancel_pos (amt0 *ℤ pos (base ^ (sc - 1))) (q *ℤ pos (base ^ s0)) base b_pos both

@@ -3,13 +3,27 @@
 
 -- Mathematical specifications and proved double-entry conservation theorems for ledgers.
 
-from Prim.Native.Nat use ℕ
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌, ◌≤◌
 from Rattle.fin_money.specs.Sums use +ℤ-zero, +ℤ_assoc, -ℤ_self, zero-+ℤ
 from RattleIntegers.Integer use neg_ℤ, pos, ℤ, ◌+ℤ◌
+from RattleIntegers.Proofs.Integer use eq_of_parts, integers
 from native.Bool use eqb
-from std.Bool use cond
+from native.List use elements, get_elem?, length, set, take
+from std.Bool use Bool, cond, false, true
 from std.List use List, [], ◌++◌, ◌∷◌
-from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- Polymorphic per-currency sum over any entry type A with currency/amount projections.
+abbrev pub sum_cur : {A : Type 0} → (A → ℕ) → (A → ℤ) → ℕ → List A → ℤ
+sum_cur _ _ _ [] = pos 0
+sum_cur gc ga cur (x ∷ xs) =
+    cond (eqb (gc x) cur) (ga x) (pos 0) +ℤ sum_cur gc ga cur xs
+
+-- Polymorphic double-entry balance predicate: for EVERY currency `cur`, sum_cur is exact 0.
+abbrev pub AllCurZero : {A : Type 0} → (A → ℕ) → (A → ℤ) → List A → Type 0
+AllCurZero gc ga xs = (cur : ℕ) → sum_cur gc ga cur xs ≡ pos 0
 
 -- A normalized posting: (account_id, currency_id, amount_in_common_scale)
 abbrev pub PostingVal : Type 0
@@ -17,27 +31,171 @@ PostingVal = ℕ × ℕ × ℤ
 
 -- Exact sum of postings for a given currency `cur`.
 abbrev pub currency_sum : ℕ → List PostingVal → ℤ
-currency_sum _ [] = pos 0
-currency_sum cur (p ∷ ps) =
-    cond (eqb p.1 cur) p.2 (pos 0) +ℤ currency_sum cur ps
+currency_sum = sum_cur (λ p. p.1) (λ p. p.2)
 
 -- Double-entry balance invariant: for EVERY currency `cur`, the sum of postings is exactly 0.
 abbrev pub IsBalanced : List PostingVal → Type 0
-IsBalanced ps = (cur : ℕ) → currency_sum cur ps ≡ pos 0
+IsBalanced = AllCurZero (λ p. p.1) (λ p. p.2)
 
--- Currency sums distribute over list concatenation.
+-- Generic append / snoc / take lemmas for `sum_cur`.
+pub sum_cur-append : {A : Type 0} (gc : A → ℕ) (ga : A → ℤ) (cur : ℕ) (xs ys : List A)
+    → sum_cur gc ga cur (xs ++ ys) ≡ sum_cur gc ga cur xs +ℤ sum_cur gc ga cur ys
+sum_cur-append gc ga cur [] ys = sym (zero-+ℤ (sum_cur gc ga cur ys))
+sum_cur-append gc ga cur (x ∷ xs) ys =
+    ap (λ s. cond (eqb (gc x) cur) (ga x) (pos 0) +ℤ s) (sum_cur-append gc ga cur xs ys)
+    ∙ sym (+ℤ_assoc (cond (eqb (gc x) cur) (ga x) (pos 0)) (sum_cur gc ga cur xs) (sum_cur gc ga cur ys))
+
+pub sum_cur-snoc : {A : Type 0} (gc : A → ℕ) (ga : A → ℤ) (cur : ℕ) (xs : List A) (x : A)
+    → sum_cur gc ga cur (xs ++ [ x ]) ≡ sum_cur gc ga cur xs +ℤ cond (eqb (gc x) cur) (ga x) (pos 0)
+sum_cur-snoc gc ga cur xs x =
+    sum_cur-append gc ga cur xs [ x ]
+    ∙ ap (λ s. sum_cur gc ga cur xs +ℤ s) (+ℤ-zero (cond (eqb (gc x) cur) (ga x) (pos 0)))
+
+take_step_elem : {A : Type 0} (xs : List A) (k : ℕ) (x : A)
+    → get_elem? xs k ≡ some x
+    → take (k + 1) xs ≡ take k xs ++ [ x ]
+take_step_elem [] _ _ h = absurd (grind only (h))
+take_step_elem (y ∷ _) zero x h =
+    let eq : y ≡ x = grind only (h) in ap (λ v. [ v ]) eq
+take_step_elem (y ∷ xs) (suc k) x h =
+    let s1 : suc k + 1 ≡ suc (k + 1) = omega in
+    ap (λ n. take n (y ∷ xs)) s1
+      ∙ ap (λ ys. y ∷ ys) (take_step_elem xs k x h)
+
+pub sum_cur-take-step : {A : Type 0} (gc : A → ℕ) (ga : A → ℤ) (cur : ℕ) (xs : List A) (k : ℕ) (x : A)
+    → get_elem? xs k ≡ some x
+    → sum_cur gc ga cur (take (k + 1) xs)
+      ≡ sum_cur gc ga cur (take k xs) +ℤ cond (eqb (gc x) cur) (ga x) (pos 0)
+sum_cur-take-step gc ga cur xs k x h =
+    ap (sum_cur gc ga cur) (take_step_elem xs k x h)
+      ∙ sum_cur-snoc gc ga cur (take k xs) x
+
+pub take-full-gen : {A : Type 0} (xs : List A) (n : ℕ) → n ≡ length xs → take n xs ≡ xs
+take-full-gen [] n eq = ap (λ k. take k []) eq
+take-full-gen (_ ∷ _) zero eq = absurd (omega only (eq))
+take-full-gen (x ∷ xs) (suc n) eq = ap (λ ys. x ∷ ys) (take-full-gen xs n (omega only (eq)))
+
+-- Updating a single element `xs[idx]` to `y` with the SAME currency adds `ga y - ga old` to `sum_cur`.
+pub sum_cur-set-add : {A : Type 0} (gc : A → ℕ) (ga : A → ℤ) (cur : ℕ)
+    (xs : List A) (idx : ℕ) (old y : A) (delta : ℤ)
+    → get_elem? xs idx ≡ some old
+    → gc y ≡ gc old
+    → ga y ≡ ga old +ℤ delta
+    → sum_cur gc ga cur (set xs idx y)
+      ≡ sum_cur gc ga cur xs +ℤ cond (eqb (gc old) cur) delta (pos 0)
+sum_cur-set-add _ _ _ [] _ _ _ _ h _ _ = absurd (grind only (h))
+sum_cur-set-add gc ga cur (x ∷ xs) zero old y delta h gcy gay =
+    let xeq : x ≡ old = grind only (h) in
+    let cx : gc y ≡ gc x = gcy ∙ ap gc (sym xeq) in
+    let ax : ga y ≡ ga x +ℤ delta = gay ∙ ap (λ v. ga v +ℤ delta) (sym xeq) in
+    let tail = sum_cur gc ga cur xs in
+    let step : cond (eqb (gc y) cur) (ga y) (pos 0) +ℤ tail
+               ≡ (cond (eqb (gc x) cur) (ga x) (pos 0) +ℤ tail)
+                 +ℤ cond (eqb (gc x) cur) delta (pos 0) =
+      go cx ax (eqb (gc x) cur) refl in
+    step ∙ ap (λ v. (cond (eqb (gc x) cur) (ga x) (pos 0) +ℤ tail) +ℤ cond (eqb (gc v) cur) delta (pos 0)) xeq
+  where
+    go : gc y ≡ gc x → ga y ≡ ga x +ℤ delta → (b : Bool) → eqb (gc x) cur ≡ b
+        → cond (eqb (gc y) cur) (ga y) (pos 0) +ℤ sum_cur gc ga cur xs
+          ≡ (cond (eqb (gc x) cur) (ga x) (pos 0) +ℤ sum_cur gc ga cur xs)
+            +ℤ cond b delta (pos 0)
+    go cx ax true hb =
+        let hby : eqb (gc y) cur ≡ true = ap (λ c. eqb c cur) cx ∙ hb in
+        let l : cond (eqb (gc y) cur) (ga y) (pos 0) ≡ ga x +ℤ delta =
+          ap (λ b'. cond b' (ga y) (pos 0)) hby ∙ ax in
+        let r : cond (eqb (gc x) cur) (ga x) (pos 0) ≡ ga x =
+          ap (λ b'. cond b' (ga x) (pos 0)) hb in
+        ap (λ v. v +ℤ sum_cur gc ga cur xs) l
+          ∙ eq_of_parts _ _ (omega integers)
+          ∙ ap (λ v. (v +ℤ sum_cur gc ga cur xs) +ℤ delta) (sym r)
+    go cx _ false hb =
+        let hby : eqb (gc y) cur ≡ false = ap (λ c. eqb c cur) cx ∙ hb in
+        let l : cond (eqb (gc y) cur) (ga y) (pos 0) ≡ pos 0 =
+          ap (λ b'. cond b' (ga y) (pos 0)) hby in
+        let r : cond (eqb (gc x) cur) (ga x) (pos 0) ≡ pos 0 =
+          ap (λ b'. cond b' (ga x) (pos 0)) hb in
+        ap (λ v. v +ℤ sum_cur gc ga cur xs) l
+          ∙ eq_of_parts _ _ (omega integers)
+          ∙ ap (λ v. (v +ℤ sum_cur gc ga cur xs) +ℤ pos 0) (sym r)
+sum_cur-set-add gc ga cur (x ∷ xs) (suc idx) old y delta h gcy gay =
+    let ih = sum_cur-set-add gc ga cur xs idx old y delta h gcy gay in
+    ap (λ s. cond (eqb (gc x) cur) (ga x) (pos 0) +ℤ s) ih
+      ∙ sym (+ℤ_assoc (cond (eqb (gc x) cur) (ga x) (pos 0)) (sum_cur gc ga cur xs) (cond (eqb (gc old) cur) delta (pos 0)))
+
+-- Prefix balance invariant for `is_balanced`: every posting at index k < i has zero currency sum.
+abbrev pub BalancedPrefix : {A : Type 0} → (A → ℕ) → (A → ℤ) → List A → ℕ → Type 0
+BalancedPrefix {A = A} gc ga xs bound =
+    (k : ℕ) (x : A) → k < bound → get_elem? xs k ≡ some x → sum_cur gc ga (gc x) xs ≡ pos 0
+
+pub BalancedPrefix-zero : {A : Type 0} (gc : A → ℕ) (ga : A → ℤ) (xs : List A)
+    → BalancedPrefix gc ga xs 0
+BalancedPrefix-zero _ _ _ _ _ lt _ = absurd (omega only (lt))
+
+pub BalancedPrefix-step : {A : Type 0} (gc : A → ℕ) (ga : A → ℤ) (xs : List A) (i : ℕ) (xi : A)
+    → BalancedPrefix gc ga xs i
+    → get_elem? xs i ≡ some xi
+    → sum_cur gc ga (gc xi) xs ≡ pos 0
+    → BalancedPrefix gc ga xs (i + 1)
+BalancedPrefix-step gc ga xs i xi hpref hxi hsum k x lt hx =
+    let cases : (k < i) ⊎ (k ≡ i) = omega only (lt) in
+    elim cases [
+      | inl prev ↦ hpref k x prev hx
+      | inr same ↦
+          let xeq : x ≡ xi = grind only (same, hx, hxi) in
+          ap (λ v. sum_cur gc ga (gc v) xs) xeq ∙ hsum
+    ]
+
+-- If a currency never appears in `ys`, its `sum_cur` over `ys` is 0; if it DOES appear in `ys`,
+-- we get its element witness. Decidable search over finite list `ys`!
+has_cur_or_zero : {A : Type 0} (gc : A → ℕ) (ga : A → ℤ) (cur : ℕ) (ys : List A)
+    → ((k : ℕ) × (x : A) × (get_elem? ys k ≡ some x) × (gc x ≡ cur))
+      ⊎ (sum_cur gc ga cur ys ≡ pos 0)
+has_cur_or_zero _ _ _ [] = inr refl
+has_cur_or_zero {A = A} gc ga cur (y ∷ ys) =
+    go (has_cur_or_zero gc ga cur ys) (eqb (gc y) cur) refl
+  where
+    go : (((k : ℕ) × (x : A) × (get_elem? ys k ≡ some x) × (gc x ≡ cur))
+          ⊎ (sum_cur gc ga cur ys ≡ pos 0))
+        → (b : Bool) → eqb (gc y) cur ≡ b
+        → ((k : ℕ) × (x : A) × (get_elem? (y ∷ ys) k ≡ some x) × (gc x ≡ cur))
+          ⊎ (sum_cur gc ga cur (y ∷ ys) ≡ pos 0)
+    go _ true heq = inl (zero, y, refl, grind only (heq))
+    go ih false hne =
+        elim ih [
+          | inl found ↦ inl (suc found.0, found.1, found.2, found.3)
+          | inr zero_tail ↦
+              inr (ap (λ b. cond b (ga y) (pos 0) +ℤ sum_cur gc ga cur ys) hne
+                   ∙ zero-+ℤ (sum_cur gc ga cur ys)
+                   ∙ zero_tail)
+        ]
+
+-- Completeness of `is_balanced`: checking every present currency suffices for ALL `cur : ℕ`!
+pub all_cur_zero_of_prefix : {A : Type 0} (gc : A → ℕ) (ga : A → ℤ) (xs : List A) (n : ℕ)
+    → n ≡ length xs
+    → BalancedPrefix gc ga xs n
+    → AllCurZero gc ga xs
+all_cur_zero_of_prefix gc ga xs n neq hpref cur =
+    elim (has_cur_or_zero gc ga cur xs) [
+      | inl found ↦
+          let lt_xs : found.0 < length xs = grind only (found.2, elements) in
+          let lt_n : found.0 < n = omega only (lt_xs, neq) in
+          ap (λ c. sum_cur gc ga c xs) (sym found.3)
+            ∙ hpref found.0 found.1 lt_n found.2
+      | inr z ↦ z
+    ]
+
+-- Empty list is balanced for any A.
+pub all_cur_zero_nil : {A : Type 0} (gc : A → ℕ) (ga : A → ℤ) → AllCurZero gc ga []
+all_cur_zero_nil _ _ _ = refl
+
+-- Currency sums distribute over list concatenation (PostingVal specialization).
 pub currency_sum-append : (cur : ℕ) (xs ys : List PostingVal)
     → currency_sum cur (xs ++ ys) ≡ currency_sum cur xs +ℤ currency_sum cur ys
-currency_sum-append cur [] ys = sym (zero-+ℤ (currency_sum cur ys))
-currency_sum-append cur (p ∷ xs) ys =
-    ap (λ s. cond (eqb p.1 cur) p.2 (pos 0) +ℤ s) (currency_sum-append cur xs ys)
-    ∙ sym (+ℤ_assoc (cond (eqb p.1 cur) p.2 (pos 0)) (currency_sum cur xs) (currency_sum cur ys))
+currency_sum-append = sum_cur-append (λ p. p.1) (λ p. p.2)
 
 pub currency_sum-snoc : (cur : ℕ) (xs : List PostingVal) (p : PostingVal)
     → currency_sum cur (xs ++ [ p ]) ≡ currency_sum cur xs +ℤ cond (eqb p.1 cur) p.2 (pos 0)
-currency_sum-snoc cur xs p =
-    currency_sum-append cur xs [ p ]
-    ∙ ap (λ s. currency_sum cur xs +ℤ s) (+ℤ-zero (cond (eqb p.1 cur) p.2 (pos 0)))
+currency_sum-snoc = sum_cur-snoc (λ p. p.1) (λ p. p.2)
 
 -- Empty ledger is balanced.
 pub empty_balanced : IsBalanced []
@@ -55,20 +213,18 @@ balanced_append ledger tx h_l h_t cur =
     ∙ ap (λ s. pos 0 +ℤ s) (h_t cur)
 
 -- THEOREM (Exact Residual Interpolation):
--- If all existing postings have zero sum for every currency != `cur`, appending a single
--- posting with amount `-currency_sum cur ps` balances the transaction for ALL currencies.
 pub interpolate_balances : (ps : List PostingVal) (acct cur : ℕ)
-    → ((c : ℕ) → eqb cur c ≡ std.Bool.false → currency_sum c ps ≡ pos 0)
+    → ((c : ℕ) → eqb cur c ≡ false → currency_sum c ps ≡ pos 0)
     → IsBalanced (ps ++ [ (acct, cur, neg_ℤ (currency_sum cur ps)) ])
 interpolate_balances ps acct cur others c =
     currency_sum-snoc c ps (acct, cur, neg_ℤ (currency_sum cur ps))
     ∙ go (eqb cur c) refl
   where
-    go : (b : std.Bool.Bool) → eqb cur c ≡ b
+    go : (b : Bool) → eqb cur c ≡ b
         → currency_sum c ps +ℤ cond b (neg_ℤ (currency_sum cur ps)) (pos 0) ≡ pos 0
-    go std.Bool.true eq_cur =
+    go true eq_cur =
         let same : cur ≡ c = grind only (eq_cur) in
         ap (λ x. currency_sum c ps +ℤ neg_ℤ (currency_sum x ps)) same
         ∙ -ℤ_self (currency_sum c ps)
-    go std.Bool.false neq_cur =
+    go false neq_cur =
         ap (λ s. s +ℤ pos 0) (others c neq_cur)

@@ -16,7 +16,8 @@ mod tests;
 
 use fin_money::FinError;
 
-ghost { from Rattle.fin_ledger.specs use IsBalanced, PostingVal, currency_sum };
+ghost { from Rattle.fin_ledger.specs use AllCurZero, sum_cur };
+ghost { from Rattle.fin_ledger.types use AccountBalance, Posting };
 ghost { from RattleIntegers.Integer use pos };
 
 /// A single normalized ledger posting: `(account_id, currency_id, amount_minor)`.
@@ -29,7 +30,12 @@ pub struct Posting {
 
 /// Compute the exact sum of postings matching `currency_id` (checked against overflow).
 #[total]
-pub fn sum_currency(postings: &[Posting], currency_id: u32) -> Result<i128, FinError> {
+pub fn sum_currency(postings: &[Posting], currency_id: u32) -> Result<i128, FinError>
+    ensures {
+        (s : ℤ) → result ≡ Ok s →
+        s ≡ sum_cur (λ (p : Posting). p.currency_id) (λ (p : Posting). p.amount) currency_id postings.now
+    }
+{
     let mut acc: i128 = 0;
     let mut i: usize = 0;
     'sum: while i < postings.len() {
@@ -47,7 +53,12 @@ pub fn sum_currency(postings: &[Posting], currency_id: u32) -> Result<i128, FinE
 /// Check whether a list of postings sums to EXACTLY ZERO for EVERY currency present.
 /// Zero tolerance loophole: no penny may ever be created or destroyed.
 #[total]
-pub fn is_balanced(postings: &[Posting]) -> Result<bool, FinError> {
+pub fn is_balanced(postings: &[Posting]) -> Result<bool, FinError>
+    ensures {
+        result ≡ Ok true →
+        AllCurZero (λ (p : Posting). p.currency_id) (λ (p : Posting). p.amount) postings.now
+    }
+{
     let n = postings.len();
     let mut i: usize = 0;
     'outer: while i < n {
@@ -80,6 +91,9 @@ pub fn is_balanced(postings: &[Posting]) -> Result<bool, FinError> {
 #[derive(Drop, Clone, PartialEq, Eq, Debug)]
 pub struct BalancedTx {
     postings: Vec<Posting>,
+    ghost balanced: {
+        AllCurZero (λ (p : Posting). p.currency_id) (λ (p : Posting). p.amount) postings
+    },
 }
 
 impl BalancedTx {
@@ -116,7 +130,9 @@ impl BalancedTx {
     }
 
     #[total]
-    pub fn postings(&self) -> &[Posting] {
+    pub fn postings(&self) -> &[Posting]
+        ensures { result.now ≡ self.now.postings }
+    {
         self.postings.as_slice()
     }
 }
@@ -134,6 +150,9 @@ pub struct AccountBalance {
 #[derive(Drop, Clone, PartialEq, Eq, Debug)]
 pub struct TrialBalance {
     entries: Vec<AccountBalance>,
+    ghost balanced: {
+        AllCurZero (λ (e : AccountBalance). e.currency_id) (λ (e : AccountBalance). e.balance) entries
+    },
 }
 
 impl TrialBalance {
@@ -202,7 +221,13 @@ impl TrialBalance {
 
     /// Verify the global zero-sum accounting identity across all entries for `currency_id`.
     #[total]
-    pub fn total_for_currency(&self, currency_id: u32) -> Result<i128, FinError> {
+    pub fn total_for_currency(&self, currency_id: u32) -> Result<i128, FinError>
+        ensures {
+            (s : ℤ) → result ≡ Ok s →
+            (s ≡ sum_cur (λ (e : AccountBalance). e.currency_id) (λ (e : AccountBalance). e.balance) currency_id self.now.entries)
+            × (s ≡ pos 0)
+        }
+    {
         let mut acc: i128 = 0;
         let mut i: usize = 0;
         'tot: while i < self.entries.len() {

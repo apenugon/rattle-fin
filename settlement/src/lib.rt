@@ -17,6 +17,8 @@ mod tests;
 
 use fin_money::FinError;
 
+ghost { from Rattle.fin_settlement.specs use AllSettled, bal_sum, xfer_delta };
+ghost { from Rattle.fin_settlement.types use BalanceEntry, Transfer };
 ghost { from RattleIntegers.Integer use pos };
 
 /// Net balance of a participant: positive = owed money (creditor), negative = owes money (debtor).
@@ -56,7 +58,15 @@ impl Transfer {
 /// - Produces at most `max(0, k - 1)` transfers for `k` non-zero participants.
 /// - Applying the emitted transfers brings EVERY participant's net balance to exact 0.
 #[total]
-pub fn solve_settlement(balances: &[BalanceEntry]) -> Result<Vec<Transfer>, FinError> {
+pub fn solve_settlement(balances: &[BalanceEntry]) -> Result<Vec<Transfer>, FinError>
+    ensures {
+        (xfers : List Transfer) → result ≡ Ok xfers →
+        (bal_sum (λ (b : BalanceEntry). b.net) balances.now ≡ pos 0)
+        × AllSettled (λ (b : BalanceEntry). b.participant_id) (λ (b : BalanceEntry). b.net)
+                     (λ (t : Transfer). t.from) (λ (t : Transfer). t.to) (λ (t : Transfer). t.amount)
+                     balances.now xfers
+    }
+{
     let n = balances.len();
 
     // 1. Check for duplicate participant IDs and verify zero-sum invariant without overflow.
@@ -148,7 +158,12 @@ pub fn solve_settlement(balances: &[BalanceEntry]) -> Result<Vec<Transfer>, FinE
         }
     }
 
-    Ok(transfers)
+    // 4. Certified post-check: verify every participant's net balance is cleared to exact 0.
+    match verify_settled(balances, transfers.as_slice()) {
+        Ok(true) => Ok(transfers),
+        Ok(false) => Err(FinError::UnbalancedLedger),
+        Err(e) => Err(e),
+    }
 }
 
 /// Apply a list of verified transfers to a participant's initial balance and return the residual.
@@ -157,7 +172,12 @@ pub fn residual_after_transfers(
     participant_id: u32,
     initial_net: i128,
     transfers: &[Transfer],
-) -> Result<i128, FinError> {
+) -> Result<i128, FinError>
+    ensures {
+        (rem : ℤ) → result ≡ Ok rem →
+        rem ≡ initial_net +ℤ xfer_delta (λ (t : Transfer). t.from) (λ (t : Transfer). t.to) (λ (t : Transfer). t.amount) participant_id transfers.now
+    }
+{
     let mut bal = initial_net;
     let mut i: usize = 0;
     'apply: while i < transfers.len() {
@@ -181,7 +201,14 @@ pub fn residual_after_transfers(
 
 /// Verify that `transfers` settles EVERY participant in `balances` to exact 0.
 #[total]
-pub fn verify_settled(balances: &[BalanceEntry], transfers: &[Transfer]) -> Result<bool, FinError> {
+pub fn verify_settled(balances: &[BalanceEntry], transfers: &[Transfer]) -> Result<bool, FinError>
+    ensures {
+        result ≡ Ok true →
+        AllSettled (λ (b : BalanceEntry). b.participant_id) (λ (b : BalanceEntry). b.net)
+                   (λ (t : Transfer). t.from) (λ (t : Transfer). t.to) (λ (t : Transfer). t.amount)
+                   balances.now transfers.now
+    }
+{
     let mut i: usize = 0;
     'check: while i < balances.len() {
         let rem = match residual_after_transfers(

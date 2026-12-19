@@ -16,7 +16,8 @@ mod tests;
 
 use fin_money::{FinError, RoundingMode, div_round};
 
-ghost { from Rattle.fin_lots.specs use LotVal, total_cost, total_units };
+ghost { from Rattle.fin_lots.specs use sum_field };
+ghost { from Rattle.fin_lots.types use Lot, RealizedDisposal };
 ghost { from RattleIntegers.Integer use pos };
 
 /// Lot matching / booking method.
@@ -92,7 +93,15 @@ impl LotBook {
 
     /// Add a newly acquired lot (must match asset and cost currency, `units > 0`).
     #[total]
-    pub fn add_lot(&mut self, lot: Lot) -> Result<(), FinError> {
+    pub fn add_lot(&mut self, lot: Lot) -> Result<(), FinError>
+        ensures {
+            result ≡ Ok tt →
+            (sum_field (λ (l : Lot). l.units) self.new.lots
+             ≡ sum_field (λ (l : Lot). l.units) self.old.lots +ℤ lot.units)
+            × (sum_field (λ (l : Lot). l.total_cost) self.new.lots
+               ≡ sum_field (λ (l : Lot). l.total_cost) self.old.lots +ℤ lot.total_cost)
+        }
+    {
         if lot.asset_id != self.asset_id || lot.cost_currency_id != self.cost_currency_id {
             return Err(FinError::CurrencyMismatch);
         }
@@ -114,7 +123,11 @@ impl LotBook {
 
     /// Exact total units across all lots in this book.
     #[total]
-    pub fn total_units(&self) -> Result<i128, FinError> {
+    pub fn total_units(&self) -> Result<i128, FinError>
+        ensures {
+            (u : ℤ) → result ≡ Ok u → u ≡ sum_field (λ (l : Lot). l.units) self.now.lots
+        }
+    {
         let mut acc: i128 = 0;
         let mut i: usize = 0;
         'sum_u: while i < self.lots.len() {
@@ -129,7 +142,11 @@ impl LotBook {
 
     /// Exact total cost basis across all lots in this book.
     #[total]
-    pub fn total_cost_basis(&self) -> Result<i128, FinError> {
+    pub fn total_cost_basis(&self) -> Result<i128, FinError>
+        ensures {
+            (c : ℤ) → result ≡ Ok c → c ≡ sum_field (λ (l : Lot). l.total_cost) self.now.lots
+        }
+    {
         let mut acc: i128 = 0;
         let mut i: usize = 0;
         'sum_c: while i < self.lots.len() {
@@ -146,7 +163,15 @@ impl LotBook {
     /// of total cost basis! (Unlike Beancount's `Inventory.average()` which rounds per-unit cost
     /// and leaks total cost basis.)
     #[total]
-    pub fn merge_average(&mut self, date: u32, label: u32) -> Result<(), FinError> {
+    pub fn merge_average(&mut self, date: u32, label: u32) -> Result<(), FinError>
+        ensures {
+            result ≡ Ok tt →
+            (sum_field (λ (l : Lot). l.units) self.new.lots
+             ≡ sum_field (λ (l : Lot). l.units) self.old.lots)
+            × (sum_field (λ (l : Lot). l.total_cost) self.new.lots
+               ≡ sum_field (λ (l : Lot). l.total_cost) self.old.lots)
+        }
+    {
         if self.lots.is_empty() {
             return Ok(());
         }
@@ -178,7 +203,13 @@ impl LotBook {
     /// Apply a stock split or reverse split `(num / den)` to all lots while preserving
     /// EVERY lot's exact `total_cost` identically (`total_cost_basis(after) == total_cost_basis(before)`).
     #[total]
-    pub fn apply_split(&mut self, num: i128, den: i128, mode: RoundingMode) -> Result<(), FinError> {
+    pub fn apply_split(&mut self, num: i128, den: i128, mode: RoundingMode) -> Result<(), FinError>
+        ensures {
+            result ≡ Ok tt →
+            sum_field (λ (l : Lot). l.total_cost) self.new.lots
+            ≡ sum_field (λ (l : Lot). l.total_cost) self.old.lots
+        }
+    {
         if num <= 0 || den <= 0 {
             return Err(FinError::InvalidSplitRatio);
         }
@@ -225,7 +256,16 @@ impl LotBook {
         method: BookingMethod,
         match_label: u32,
         mode: RoundingMode,
-    ) -> Result<RealizedDisposal, FinError> {
+    ) -> Result<RealizedDisposal, FinError>
+        ensures {
+            (d : RealizedDisposal) → result ≡ Ok d →
+            (d.units_sold ≡ sell_units)
+            × (sum_field (λ (l : Lot). l.units) self.new.lots +ℤ d.units_sold
+               ≡ sum_field (λ (l : Lot). l.units) self.old.lots)
+            × (sum_field (λ (l : Lot). l.total_cost) self.new.lots +ℤ d.cost_basis_released
+               ≡ sum_field (λ (l : Lot). l.total_cost) self.old.lots)
+        }
+    {
         if sell_units <= 0 {
             return Err(FinError::NegativeQuantity);
         }
@@ -245,9 +285,13 @@ impl LotBook {
                 Ok(v) => v,
                 Err(e) => return Err(e),
             };
-            let released = match proportion_cost(total_c, sell_units, avail, mode) {
-                Ok(v) => v,
-                Err(e) => return Err(e),
+            let released = if sell_units == avail {
+                total_c
+            } else {
+                match proportion_cost(total_c, sell_units, avail, mode) {
+                    Ok(v) => v,
+                    Err(e) => return Err(e),
+                }
             };
             let rem_units = avail - sell_units;
             let Some(rem_cost) = total_c.checked_sub(released) else {

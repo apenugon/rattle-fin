@@ -5,8 +5,38 @@ from RattleGenerated.Prelude use ThisTarget
 mod proofs ⦃this_target : ThisTarget⦄ where
 
 from Rattle.core.specs.Lemmas.Auto use with_elements
-from Rattle.fin_lots.specs use partial_lot_conserves, split_preserves_cost_basis, total_cost-append, total_cost-snoc, total_units-append, total_units-snoc
+from Rattle.fin_lots.crate.needs use impl-LotBook-reduce-consume-preserved-goal
+from Rattle.fin_lots.specs use
+    partial_lot_conserves, split_preserves_cost_basis, sum_field-append, sum_field-set-sub,
+    sum_field-snoc, sum_field-take-step, take-full-gen, total_cost-append, total_cost-snoc,
+    total_units-append, total_units-snoc
+from Rattle.fin_lots.types use Lot
 from RattleIntegers.Proofs.Integer use integers
 from std.List use append-nil, append_assoc
+from std.Logic use inl, inr
 
-pub ruleset default_tactic = (with_elements, integers, append-nil, append_assoc, total_units-append, total_cost-append, total_units-snoc, total_cost-snoc, partial_lot_conserves, split_preserves_cost_basis)
+pub ruleset default_tactic = (
+    with_elements, integers, append-nil, append_assoc,
+    total_units-append, total_cost-append, total_units-snoc, total_cost-snoc,
+    sum_field-append, sum_field-snoc, sum_field-take-step, sum_field-set-sub, take-full-gen,
+    partial_lot_conserves, split_preserves_cost_basis,
+)
+
+pub impl-LotBook-reduce-consume-preserved {𝓁} : impl-LotBook-reduce-consume-preserved-goal {𝓁}
+impl-LotBook-reduce-consume-preserved known =
+    elim known.if-units-to_sell.branch [
+      | inl full_lot ↦
+          grind default_tactic
+      | inr partial ↦
+          let new_lot : Lot = record {
+            units = partial.rem_units.result;
+            total_cost = partial.in-Some-checked_sub-2.field-0;
+            asset_id = known.element-value.value.asset_id;
+            cost_currency_id = known.element-value.value.cost_currency_id;
+            date = known.element-value.value.date;
+            label = known.element-value.value.label;
+          } in
+          let u_con = sum_field-set-sub (λ (l : Lot). l.units) known.consume.staged known.pick_lot_index-pick.result partial.element-value-2.value new_lot known.consume.to_sell (grind default_tactic) (grind default_tactic) in
+          let c_con = sum_field-set-sub (λ (l : Lot). l.total_cost) known.consume.staged known.pick_lot_index-pick.result partial.element-value-2.value new_lot partial.in-Ok-proportion_cost-3.field-0 (grind default_tactic) (grind default_tactic) in
+          grind (default_tactic, u_con, c_con)
+    ]

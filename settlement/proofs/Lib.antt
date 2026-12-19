@@ -5,8 +5,27 @@ from RattleGenerated.Prelude use ThisTarget
 mod proofs ⦃this_target : ThisTarget⦄ where
 
 from Rattle.core.specs.Lemmas.Auto use with_elements
-from Rattle.fin_settlement.specs use settlement_step_preserves_sum, valid_transfers_snoc, xfer_effect-append, xfer_effect-snoc
+from Rattle.fin_settlement.crate.needs use verify_settled-returns-goal
+from Rattle.fin_settlement.specs use
+    SettledPrefix-step, SettledPrefix-zero, all_settled_of_prefix, bal_sum-append, bal_sum-snoc,
+    bal_sum-take-step, settlement_step_preserves_sum, take-full-gen, valid_transfers_snoc,
+    xfer_delta-append, xfer_delta-snoc, xfer_delta-take-step, xfer_effect-append, xfer_effect-snoc
+from Rattle.fin_settlement.types use BalanceEntry, Transfer
 from RattleIntegers.Proofs.Integer use integers
 from std.List use append-nil, append_assoc
 
-pub ruleset default_tactic = (with_elements, integers, append-nil, append_assoc, settlement_step_preserves_sum, valid_transfers_snoc, xfer_effect-append, xfer_effect-snoc)
+pub ruleset default_tactic = (
+    with_elements, integers, append-nil, append_assoc,
+    settlement_step_preserves_sum, valid_transfers_snoc, xfer_effect-append, xfer_effect-snoc,
+    bal_sum-append, bal_sum-snoc, bal_sum-take-step,
+    xfer_delta-append, xfer_delta-snoc, xfer_delta-take-step,
+    take-full-gen, SettledPrefix-zero, SettledPrefix-step, all_settled_of_prefix,
+)
+
+pub verify_settled-returns {𝓁} : verify_settled-returns-goal {𝓁}
+verify_settled-returns known _ =
+    all_settled_of_prefix
+      (λ (b : BalanceEntry). b.participant_id) (λ (b : BalanceEntry). b.net)
+      (λ (t : Transfer). t.from) (λ (t : Transfer). t.to) (λ (t : Transfer). t.amount)
+      known.args.balances.now known.args.transfers.now known.check.i
+      (grind default_tactic) known.check.invariant.1

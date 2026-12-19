@@ -7,27 +7,43 @@ mod invariants ⦃this_target : ThisTarget⦄ where
 from Rattle.fin_ledger.crate.given use
     impl-TrialBalance-apply-given, impl-TrialBalance-balance_of-given,
     impl-TrialBalance-total_for_currency-given, is_balanced-given, sum_currency-given
-from RattleGenerated.Prelude use length, ◌-◌, ◌≤◌
+from Rattle.fin_ledger.specs use BalancedPrefix, sum_cur
+from Rattle.fin_ledger.types use AccountBalance, Posting
+from RattleGenerated.Prelude use length, pos, ℕ, ◌+ℤ◌, ◌-◌, ◌≡◌, ◌≤◌
+from native.Bool use eqb
+from native.List use take
+from std.Bool use cond, true
 
 abbrev pub sum_currency {𝓁} : sum_currency-given {𝓁, _}
 sum_currency = record {
-  sum = λ now. now.i ≤ length now.postings.now;
+  sum = λ now. (now.i ≤ length now.postings.now)
+      × (now.acc ≡ sum_cur (λ (p : Posting). p.currency_id) (λ (p : Posting). p.amount) now.currency_id (take now.i now.postings.now));
   sum-measure = λ now. length now.postings - now.i;
 }
 
 abbrev pub is_balanced {𝓁} : is_balanced-given {𝓁, _}
 is_balanced = record {
-  outer = λ now. now.i ≤ now.n;
+  outer = λ now. (now.i ≤ now.n)
+      × BalancedPrefix (λ (p : Posting). p.currency_id) (λ (p : Posting). p.amount) now.postings.now now.i;
   outer-measure = λ now. now.n - now.i;
-  seen_check = λ now. now.prev ≤ now.i;
+  seen_check = λ now. (now.prev ≤ now.i)
+      × (now.seen ≡ true → sum_cur (λ (p : Posting). p.currency_id) (λ (p : Posting). p.amount) now.cur now.postings.now ≡ pos 0);
   seen_check-measure = λ now. now.i - now.prev;
 }
 
 abbrev pub impl-TrialBalance-apply {𝓁} : impl-TrialBalance-apply-given {𝓁, _}
 impl-TrialBalance-apply = record {
-  apply_loop = λ now. now.i ≤ length now.ps.now;
+  apply_loop = λ now. (now.i ≤ length now.ps.now)
+      × ((cur : ℕ) →
+          sum_cur (λ (e : AccountBalance). e.currency_id) (λ (e : AccountBalance). e.balance) cur now.next_entries
+          ≡ sum_cur (λ (e : AccountBalance). e.currency_id) (λ (e : AccountBalance). e.balance) cur now.self.old.entries
+            +ℤ sum_cur (λ (p : Posting). p.currency_id) (λ (p : Posting). p.amount) cur (take now.i now.ps.now));
   apply_loop-measure = λ now. length now.ps - now.i;
-  find_entry = λ now. now.j ≤ length now.next_entries;
+  find_entry = λ now. (now.j ≤ length now.next_entries)
+      × ((cur : ℕ) →
+          sum_cur (λ (e : AccountBalance). e.currency_id) (λ (e : AccountBalance). e.balance) cur now.next_entries
+          ≡ sum_cur (λ (e : AccountBalance). e.currency_id) (λ (e : AccountBalance). e.balance) cur now.self.old.entries
+            +ℤ sum_cur (λ (p : Posting). p.currency_id) (λ (p : Posting). p.amount) cur (take now.i now.ps.now));
   find_entry-measure = λ now. length now.next_entries - now.j;
 }
 
@@ -39,6 +55,7 @@ impl-TrialBalance-balance_of = record {
 
 abbrev pub impl-TrialBalance-total_for_currency {𝓁} : impl-TrialBalance-total_for_currency-given {𝓁, _}
 impl-TrialBalance-total_for_currency = record {
-  tot = λ now. now.i ≤ length now.self.now.entries;
+  tot = λ now. (now.i ≤ length now.self.now.entries)
+      × (now.acc ≡ sum_cur (λ (e : AccountBalance). e.currency_id) (λ (e : AccountBalance). e.balance) now.currency_id (take now.i now.self.now.entries));
   tot-measure = λ now. length now.self.entries - now.i;
 }

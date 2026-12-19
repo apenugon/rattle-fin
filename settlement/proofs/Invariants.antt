@@ -6,11 +6,15 @@ mod invariants ⦃this_target : ThisTarget⦄ where
 
 from Rattle.fin_settlement.crate.given use
     residual_after_transfers-given, solve_settlement-given, sort_by_id-given, verify_settled-given
-from RattleGenerated.Prelude use length, ◌+◌, ◌-◌, ◌≡◌, ◌≤◌
+from Rattle.fin_settlement.specs use SettledPrefix, bal_sum, xfer_delta
+from Rattle.fin_settlement.types use BalanceEntry, Transfer
+from RattleGenerated.Prelude use length, ◌+◌, ◌+ℤ◌, ◌-◌, ◌≡◌, ◌≤◌
+from native.List use take
 
 abbrev pub solve_settlement {𝓁} : solve_settlement-given {𝓁, _}
 solve_settlement = record {
-  check_input = λ now. now.i ≤ now.n;
+  check_input = λ now. (now.i ≤ now.n)
+      × (now.total_sum ≡ bal_sum (λ (b : BalanceEntry). b.net) (take now.i now.balances.now));
   check_input-measure = λ now. now.n - now.i;
   dup_check = λ now. now.prev ≤ now.i;
   dup_check-measure = λ now. now.i - now.prev;
@@ -22,13 +26,18 @@ solve_settlement = record {
 
 abbrev pub residual_after_transfers {𝓁} : residual_after_transfers-given {𝓁, _}
 residual_after_transfers = record {
-  apply = λ now. now.i ≤ length now.transfers.now;
+  apply = λ now. (now.i ≤ length now.transfers.now)
+      × (now.bal ≡ now.initial_net
+                   +ℤ xfer_delta (λ (t : Transfer). t.from) (λ (t : Transfer). t.to) (λ (t : Transfer). t.amount) now.participant_id (take now.i now.transfers.now));
   apply-measure = λ now. length now.transfers - now.i;
 }
 
 abbrev pub verify_settled {𝓁} : verify_settled-given {𝓁, _}
 verify_settled = record {
-  check = λ now. now.i ≤ length now.balances.now;
+  check = λ now. (now.i ≤ length now.balances.now)
+      × SettledPrefix (λ (b : BalanceEntry). b.participant_id) (λ (b : BalanceEntry). b.net)
+                      (λ (t : Transfer). t.from) (λ (t : Transfer). t.to) (λ (t : Transfer). t.amount)
+                      now.balances.now now.transfers.now now.i;
   check-measure = λ now. length now.balances - now.i;
 }
 

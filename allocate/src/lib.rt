@@ -14,7 +14,8 @@
 use fin_money::{FinError, pow_i128};
 
 ghost { from Rattle.fin_money.specs.Sums use sum_z };
-ghost { from Rattle.fin_allocate.specs use IsAllocation };
+ghost { from Rattle.fin_allocate.specs use AllInQuota, AllInQuotaEven, IsAllocation };
+ghost { from RattleIntegers.Integer use magnitude };
 ghost { from RattleIntegers.Integer use pos };
 
 /// A scaled weight `(amount / base^scale)` for decimal/percentage ratio allocation.
@@ -120,7 +121,11 @@ pub fn apportion(
     weights: &[i128],
     offset: usize,
 ) -> Result<Vec<i128>, FinError>
-    ensures { (shares : List ℤ) → result ≡ Ok shares → IsAllocation amount weights.now shares }
+    ensures {
+        (shares : List ℤ) → result ≡ Ok shares →
+        IsAllocation amount weights.now shares
+        × AllInQuota amount weights.now (magnitude (sum_z weights.now)) shares
+    }
 {
     let n = weights.len();
     if n == 0 {
@@ -154,6 +159,7 @@ pub fn apportion(
     };
 
     let mut shares: Vec<i128> = Vec::new();
+    let mut base_shares: Vec<i128> = Vec::new();
     let mut remainders: Vec<i128> = Vec::new();
     let mut order: Vec<usize> = Vec::new();
     let mut distributed: i128 = 0;
@@ -187,6 +193,7 @@ pub fn apportion(
             None => return Err(FinError::Overflow),
         }
         shares.push(base_share);
+        base_shares.push(base_share);
         remainders.push(rem);
         order.push(j);
         j += 1;
@@ -246,7 +253,10 @@ pub fn apportion(
     let mut k: usize = 0;
     'distribute: while k < rem_count {
         let target = order[k];
-        if target >= shares.len() {
+        if target >= shares.len() || target >= base_shares.len() {
+            return Err(FinError::Overflow);
+        }
+        if weights[target] <= 0 || shares[target] != base_shares[target] {
             return Err(FinError::Overflow);
         }
         match shares[target].checked_add(1) {
@@ -264,7 +274,11 @@ pub fn apportion(
 /// Formally proves exact length and exact penny conservation (`sum_z shares == amount`).
 #[total]
 pub fn allocate_first(amount: i128, weights: &[i128]) -> Result<Vec<i128>, FinError>
-    ensures { (shares : List ℤ) → result ≡ Ok shares → IsAllocation amount weights.now shares }
+    ensures {
+        (shares : List ℤ) → result ≡ Ok shares →
+        IsAllocation amount weights.now shares
+        × AllInQuota amount weights.now (magnitude (sum_z weights.now)) shares
+    }
 {
     let n = weights.len();
     if n == 0 {
@@ -358,7 +372,8 @@ pub fn allocate_first(amount: i128, weights: &[i128]) -> Result<Vec<i128>, FinEr
 #[total]
 pub fn distribute_even(amount: i128, count: usize) -> Result<Vec<i128>, FinError>
     ensures {
-        (shares : List ℤ) → result ≡ Ok shares → (length shares ≡ count) × (sum_z shares ≡ amount)
+        (shares : List ℤ) → result ≡ Ok shares →
+        (length shares ≡ count) × (sum_z shares ≡ amount) × AllInQuotaEven amount count shares
     }
 {
     if count == 0 {

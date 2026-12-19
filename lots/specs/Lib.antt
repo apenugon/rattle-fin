@@ -4,12 +4,71 @@
 -- Mathematical specifications and proved conservation theorems for investment lot / cost-basis books
 -- (FIFO, LIFO, HIFO, STRICT, AVERAGE, and stock splits).
 
-from Prim.Native.Nat use ℕ
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌
 from Rattle.fin_money.specs.Sums use +ℤ-zero, +ℤ_assoc, add-sub-cancel, zero-+ℤ
 from RattleIntegers.Integer use pos, ℤ, ◌+ℤ◌, ◌-ℤ◌, ◌<ℤ◌
 from RattleIntegers.Proofs.Integer use eq_of_parts, integers
+from native.Bool use ltb
+from native.List use get_elem?, length, set, take
+from std.Bool use Bool, cond
 from std.List use List, [], map, ◌++◌, ◌∷◌
+from std.Option use some
 from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- Polymorphic field sum over any lot representation.
+abbrev pub sum_field : {A : Type 0} → (A → ℤ) → List A → ℤ
+sum_field _ [] = pos 0
+sum_field f (x ∷ xs) = f x +ℤ sum_field f xs
+
+pub sum_field-append : {A : Type 0} (f : A → ℤ) (xs ys : List A)
+    → sum_field f (xs ++ ys) ≡ sum_field f xs +ℤ sum_field f ys
+sum_field-append _ [] ys = sym (zero-+ℤ (sum_field _ ys))
+sum_field-append f (x ∷ xs) ys =
+    ap (λ s. f x +ℤ s) (sum_field-append f xs ys)
+    ∙ sym (+ℤ_assoc (f x) (sum_field f xs) (sum_field f ys))
+
+pub sum_field-snoc : {A : Type 0} (f : A → ℤ) (xs : List A) (x : A)
+    → sum_field f (xs ++ [ x ]) ≡ sum_field f xs +ℤ f x
+sum_field-snoc f xs x =
+    sum_field-append f xs [ x ] ∙ ap (λ s. sum_field f xs +ℤ s) (+ℤ-zero (f x))
+
+take_step_elem : {A : Type 0} (xs : List A) (k : ℕ) (x : A)
+    → get_elem? xs k ≡ some x
+    → take (k + 1) xs ≡ take k xs ++ [ x ]
+take_step_elem [] _ _ h = absurd (grind only (h))
+take_step_elem (y ∷ _) zero x h =
+    let eq : y ≡ x = grind only (h) in ap (λ v. [ v ]) eq
+take_step_elem (y ∷ xs) (suc k) x h =
+    let s1 : suc k + 1 ≡ suc (k + 1) = omega in
+    ap (λ n. take n (y ∷ xs)) s1
+      ∙ ap (λ ys. y ∷ ys) (take_step_elem xs k x h)
+
+pub sum_field-take-step : {A : Type 0} (f : A → ℤ) (xs : List A) (k : ℕ) (x : A)
+    → get_elem? xs k ≡ some x
+    → sum_field f (take (k + 1) xs) ≡ sum_field f (take k xs) +ℤ f x
+sum_field-take-step f xs k x h =
+    ap (sum_field f) (take_step_elem xs k x h) ∙ sum_field-snoc f (take k xs) x
+
+pub take-full-gen : {A : Type 0} (xs : List A) (n : ℕ) → n ≡ length xs → take n xs ≡ xs
+take-full-gen [] n eq = ap (λ k. take k []) eq
+take-full-gen (_ ∷ _) zero eq = absurd (omega only (eq))
+take-full-gen (x ∷ xs) (suc n) eq = ap (λ ys. x ∷ ys) (take-full-gen xs n (omega only (eq)))
+
+-- Updating element `xs[idx]` from `old` to `y` where `f y + delta == f old` conserves `sum_field f`.
+pub sum_field-set-sub : {A : Type 0} (f : A → ℤ) (xs : List A) (idx : ℕ) (old y : A) (delta : ℤ)
+    → get_elem? xs idx ≡ some old
+    → f y +ℤ delta ≡ f old
+    → sum_field f (set xs idx y) +ℤ delta ≡ sum_field f xs
+sum_field-set-sub _ [] _ _ _ _ h _ = absurd (grind only (h))
+sum_field-set-sub f (x ∷ xs) zero old y delta h fsub =
+    let xeq : x ≡ old = grind only (h) in
+    let step : (f y +ℤ sum_field f xs) +ℤ delta ≡ (f y +ℤ delta) +ℤ sum_field f xs =
+      eq_of_parts _ _ (omega integers) in
+    step ∙ ap (λ v. v +ℤ sum_field f xs) (fsub ∙ ap f (sym xeq))
+sum_field-set-sub f (x ∷ xs) (suc idx) old y delta h fsub =
+    let ih = sum_field-set-sub f xs idx old y delta h fsub in
+    +ℤ_assoc (f x) (sum_field f (set xs idx y)) delta
+      ∙ ap (λ s. f x +ℤ s) ih
 
 -- A lot's essential accounting state: (units, total_cost_basis).
 abbrev pub LotVal : Type 0
@@ -17,13 +76,11 @@ LotVal = ℤ × ℤ
 
 -- Total units across a lot book.
 abbrev pub total_units : List LotVal → ℤ
-total_units [] = pos 0
-total_units (l ∷ ls) = l.0 +ℤ total_units ls
+total_units = sum_field (λ l. l.0)
 
 -- Total cost basis across a lot book.
 abbrev pub total_cost : List LotVal → ℤ
-total_cost [] = pos 0
-total_cost (l ∷ ls) = l.1 +ℤ total_cost ls
+total_cost = sum_field (λ l. l.1)
 
 -- All lots have strictly positive units.
 abbrev pub AllPositiveUnits : List LotVal → Type 0
@@ -32,38 +89,26 @@ AllPositiveUnits (l ∷ ls) = (pos 0 <ℤ l.0) × AllPositiveUnits ls
 
 pub total_units-append : (xs ys : List LotVal)
     → total_units (xs ++ ys) ≡ total_units xs +ℤ total_units ys
-total_units-append [] ys = sym (zero-+ℤ (total_units ys))
-total_units-append (l ∷ xs) ys =
-    ap (λ s. l.0 +ℤ s) (total_units-append xs ys)
-    ∙ sym (+ℤ_assoc l.0 (total_units xs) (total_units ys))
+total_units-append = sum_field-append (λ l. l.0)
 
 pub total_cost-append : (xs ys : List LotVal)
     → total_cost (xs ++ ys) ≡ total_cost xs +ℤ total_cost ys
-total_cost-append [] ys = sym (zero-+ℤ (total_cost ys))
-total_cost-append (l ∷ xs) ys =
-    ap (λ s. l.1 +ℤ s) (total_cost-append xs ys)
-    ∙ sym (+ℤ_assoc l.1 (total_cost xs) (total_cost ys))
+total_cost-append = sum_field-append (λ l. l.1)
 
 pub total_units-snoc : (xs : List LotVal) (l : LotVal)
     → total_units (xs ++ [ l ]) ≡ total_units xs +ℤ l.0
-total_units-snoc xs l =
-    total_units-append xs [ l ] ∙ ap (λ s. total_units xs +ℤ s) (+ℤ-zero l.0)
+total_units-snoc = sum_field-snoc (λ l. l.0)
 
 pub total_cost-snoc : (xs : List LotVal) (l : LotVal)
     → total_cost (xs ++ [ l ]) ≡ total_cost xs +ℤ l.1
-total_cost-snoc xs l =
-    total_cost-append xs [ l ] ∙ ap (λ s. total_cost xs +ℤ s) (+ℤ-zero l.1)
+total_cost-snoc = sum_field-snoc (λ l. l.1)
 
 -- THEOREM 1 (Partial Lot Split Conservation):
--- Splitting a single lot `(u, c)` into sold `(u_s, c_s)` and remaining `(u - u_s, c - c_s)`
--- conserves BOTH total units and total cost basis to the exact penny.
 pub partial_lot_conserves : (u c u_s c_s : ℤ)
     → ((u -ℤ u_s) +ℤ u_s ≡ u) × ((c -ℤ c_s) +ℤ c_s ≡ c)
 partial_lot_conserves u c u_s c_s = (add-sub-cancel u u_s, add-sub-cancel c c_s)
 
 -- THEOREM 2 (Lot Reduction Conservation Step):
--- Reducing a lot book by removing `(u_s, c_s)` from the head lot `(u, c)` (leaving remainder
--- `(u - u_s, c - c_s)` when partial, or dropping the lot when full) conserves units and basis.
 pub partial_head_conserves : (u c u_s c_s : ℤ) (rest : List LotVal)
     → (total_units ((u -ℤ u_s, c -ℤ c_s) ∷ rest) +ℤ u_s ≡ total_units ((u, c) ∷ rest))
       × (total_cost ((u -ℤ u_s, c -ℤ c_s) ∷ rest) +ℤ c_s ≡ total_cost ((u, c) ∷ rest))
@@ -72,8 +117,6 @@ partial_head_conserves u c u_s c_s rest =
       eq_of_parts _ _ (omega only (+ℤ_assoc (c -ℤ c_s) (total_cost rest) c_s, integers, add-sub-cancel c c_s)) )
 
 -- THEOREM 3 (Stock Split / Reverse Split Cost-Basis Invariance):
--- Any transformation that adjusts lot unit counts via `f` while preserving each lot's total
--- cost basis leaves the portfolio's total cost basis strictly identical.
 pub split_preserves_cost_basis : (f : ℤ → ℤ) (lots : List LotVal)
     → total_cost (map (λ l. (f l.0, l.1)) lots) ≡ total_cost lots
 split_preserves_cost_basis _ [] = refl

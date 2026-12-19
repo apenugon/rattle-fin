@@ -11,23 +11,32 @@ from Rattle.fin_lots.crate.given use
     impl-Inventory-total_units_of-given, impl-LotBook-apply_split-given,
     impl-LotBook-reduce-given, impl-LotBook-total_cost_basis-given,
     impl-LotBook-total_units-given, pick_lot_index-given
-from RattleGenerated.Prelude use Some, length, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≡◌, ◌≤◌
+from Rattle.fin_lots.specs use sum_field
+from Rattle.fin_lots.types use Lot
+from RattleGenerated.Prelude use Some, length, pos, ℕ, ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌<◌, ◌≡◌, ◌≤◌
+from native.Bool use ltb
+from native.List use take
+from std.Bool use cond
 
 abbrev pub impl-LotBook-total_units {𝓁} : impl-LotBook-total_units-given {𝓁, _}
 impl-LotBook-total_units = record {
-  sum_u = λ now. now.i ≤ length now.self.now.lots;
+  sum_u = λ now. (now.i ≤ length now.self.now.lots)
+      × (now.acc ≡ sum_field (λ (l : Lot). l.units) (take now.i now.self.now.lots));
   sum_u-measure = λ now. length now.self.lots - now.i;
 }
 
 abbrev pub impl-LotBook-total_cost_basis {𝓁} : impl-LotBook-total_cost_basis-given {𝓁, _}
 impl-LotBook-total_cost_basis = record {
-  sum_c = λ now. now.i ≤ length now.self.now.lots;
+  sum_c = λ now. (now.i ≤ length now.self.now.lots)
+      × (now.acc ≡ sum_field (λ (l : Lot). l.total_cost) (take now.i now.self.now.lots));
   sum_c-measure = λ now. length now.self.lots - now.i;
 }
 
 abbrev pub impl-LotBook-apply_split {𝓁} : impl-LotBook-apply_split-given {𝓁, _}
 impl-LotBook-apply_split = record {
-  split_loop = λ now. now.i ≤ length now.self.old.lots;
+  split_loop = λ now. (now.i ≤ length now.self.old.lots)
+      × (sum_field (λ (l : Lot). l.total_cost) now.updated
+         ≡ sum_field (λ (l : Lot). l.total_cost) (take now.i now.self.old.lots));
   split_loop-measure = λ now. length now.self.lots - now.i;
 }
 
@@ -37,11 +46,24 @@ impl-LotBook-reduce = record {
       × (now.matches ≤ now.i)
       × ((idx : ℕ) → now.found_idx ≡ Some idx → idx < length now.staged);
   strict_scan-measure = λ now. length now.staged - now.i;
-  strict_rebuild = λ now. now.k ≤ length now.staged;
+  strict_rebuild = λ now. (now.k ≤ length now.staged)
+      × (sum_field (λ (l : Lot). l.units) now.next +ℤ cond (ltb now.idx now.k) now.sell_units (pos 0)
+         ≡ sum_field (λ (l : Lot). l.units) (take now.k now.staged))
+      × (sum_field (λ (l : Lot). l.total_cost) now.next +ℤ cond (ltb now.idx now.k) now.released (pos 0)
+         ≡ sum_field (λ (l : Lot). l.total_cost) (take now.k now.staged));
   strict_rebuild-measure = λ now. length now.staged - now.k;
-  consume = λ now. (now.step ≤ now.max_steps + 1) × (now.consumed ≤ now.step);
+  consume = λ now. (now.step ≤ now.max_steps + 1)
+      × (now.consumed ≤ now.step)
+      × (sum_field (λ (l : Lot). l.units) now.staged +ℤ (now.sell_units -ℤ now.to_sell)
+         ≡ sum_field (λ (l : Lot). l.units) now.self.old.lots)
+      × (sum_field (λ (l : Lot). l.total_cost) now.staged +ℤ now.total_released
+         ≡ sum_field (λ (l : Lot). l.total_cost) now.self.old.lots);
   consume-measure = λ now. now.max_steps + 1 - now.step;
-  remove_lot = λ now. now.r ≤ length now.staged;
+  remove_lot = λ now. (now.r ≤ length now.staged)
+      × (sum_field (λ (l : Lot). l.units) now.trimmed +ℤ cond (ltb now.pick now.r) now.lot.units (pos 0)
+         ≡ sum_field (λ (l : Lot). l.units) (take now.r now.staged))
+      × (sum_field (λ (l : Lot). l.total_cost) now.trimmed +ℤ cond (ltb now.pick now.r) now.lot.total_cost (pos 0)
+         ≡ sum_field (λ (l : Lot). l.total_cost) (take now.r now.staged));
   remove_lot-measure = λ now. length now.staged - now.r;
 }
 

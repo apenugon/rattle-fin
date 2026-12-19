@@ -1,18 +1,22 @@
 -- Copyright 2026 rattle-fin contributors
 -- SPDX-License-Identifier: Apache-2.0
 
--- Mathematical specifications and proved conservation theorems for monetary allocation
+-- Mathematical specifications and proved conservation + quota theorems for monetary allocation
 -- (Hamilton largest-remainder apportionment, first-remainder allocation, and even splits).
 
-from Prim.Native.Nat use suc, zero, ℕ, ◌<◌
-from Rattle.fin_money.specs.Sums use +ℤ_assoc, sum_z, sum_z-inc_at
-from RattleIntegers.Integer use floor_div, modulo, pos, ℤ, ◌*ℤ◌, ◌+ℤ◌, ◌≤ℤ◌
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.fin_money.specs.Sums use +ℤ_assoc, sum_z, sum_z-inc_at, sum_z-snoc
+from RattleIntegers.Integer use
+    floor_div, modulo, negative_part, pos, positive_part, ℤ, ◌*ℤ◌, ◌+ℤ◌, ◌<ℤ◌, ◌≤ℤ◌
 from RattleIntegers.Proofs.Integer use eq_of_parts, integers, negative_part-mul, positive_part-mul
-from RattleIntegers.Proofs.Modulo use floor_div-modulo
-from native.List use get_or, length, replicate, set
-from native.Nat use zero-div
-from std.List use List, [], ◌∷◌
-from std.Path use ap, ◌∙◌, ◌≡◌
+from RattleIntegers.Proofs.Modulo use floor_div-modulo, modulo-lt
+from native.List use
+    get_or, get_or-append, get_or-append_right, get_or-set-ne, get_or-set_same,
+    length, length-append, length-set, replicate, set, take
+from native.Nat use mul-le-mul_right, zero-div
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
 -- All elements in a list are non-negative integers.
 abbrev pub AllNonNeg : List ℤ → Type 0
@@ -26,11 +30,335 @@ InQuota amount weight total_weight share =
     (floor_div (amount *ℤ weight) total_weight ≤ℤ share)
     × (share ≤ℤ floor_div (amount *ℤ weight) total_weight +ℤ pos 1)
 
--- Complete correctness predicate for monetary allocation.
+-- Complete correctness predicate for monetary allocation (length + exact penny conservation).
 abbrev pub IsAllocation : ℤ → List ℤ → List ℤ → Type 0
 IsAllocation amount weights shares =
     (length shares ≡ length weights)
     × (sum_z shares ≡ amount)
+
+-- Every share at index idx < length shares satisfies its exact quota bound AND zero-weight = 0.
+abbrev pub AllInQuota : ℤ → List ℤ → ℕ → List ℤ → Type 0
+AllInQuota amount weights total_w shares =
+    (idx : ℕ) → idx < length shares →
+    InQuota amount (get_or weights idx (pos 0)) total_w (get_or shares idx (pos 0))
+    × (get_or weights idx (pos 0) ≡ pos 0 → get_or shares idx (pos 0) ≡ pos 0)
+
+-- Every share in an even split satisfies floor(amount / count) <= share <= floor(amount / count) + 1.
+abbrev pub AllInQuotaEven : ℤ → ℕ → List ℤ → Type 0
+AllInQuotaEven amount count shares =
+    (idx : ℕ) → idx < length shares →
+    (floor_div amount count ≤ℤ get_or shares idx (pos 0))
+    × (get_or shares idx (pos 0) ≤ℤ floor_div amount count +ℤ pos 1)
+
+-- Every weight in prefix [0..k) is non-negative.
+abbrev pub AllNonNegUpto : List ℤ → ℕ → Type 0
+AllNonNegUpto weights k =
+    (idx : ℕ) → idx < k → pos 0 ≤ℤ get_or weights idx (pos 0)
+
+pub AllNonNegUpto-zero : (weights : List ℤ) → AllNonNegUpto weights 0
+AllNonNegUpto-zero _ idx lt = absurd (omega only (lt))
+
+pub AllNonNegUpto-step : (weights : List ℤ) (k : ℕ)
+    → AllNonNegUpto weights k
+    → pos 0 ≤ℤ get_or weights k (pos 0)
+    → AllNonNegUpto weights (k + 1)
+AllNonNegUpto-step weights k hall hk idx lt =
+    let cases : (idx < k) ⊎ (idx ≡ k) = omega only (lt) in
+    elim cases [
+      | inl prev ↦ hall idx prev
+      | inr eq ↦ subst (λ i. pos 0 ≤ℤ get_or weights i (pos 0)) (sym eq) hk
+    ]
+
+-- Every element in `xs` at index idx < length xs equals its exact floor quota.
+abbrev pub AllBaseShares : ℤ → List ℤ → ℕ → List ℤ → Type 0
+AllBaseShares amount weights total_w xs =
+    (idx : ℕ) → idx < length xs →
+    get_or xs idx (pos 0) ≡ floor_div (amount *ℤ get_or weights idx (pos 0)) total_w
+
+pub AllBaseShares-nil : (amount : ℤ) (weights : List ℤ) (total_w : ℕ)
+    → AllBaseShares amount weights total_w []
+AllBaseShares-nil _ _ _ idx lt = absurd (omega only (lt))
+
+pub AllBaseShares-snoc : (amount : ℤ) (weights xs : List ℤ) (total_w : ℕ) (s : ℤ)
+    → AllBaseShares amount weights total_w xs
+    → s ≡ floor_div (amount *ℤ get_or weights (length xs) (pos 0)) total_w
+    → AllBaseShares amount weights total_w (xs ++ [ s ])
+AllBaseShares-snoc amount weights xs total_w s hall hs idx lt =
+    let len_eq : length (xs ++ [ s ]) ≡ length xs + 1 = length-append xs [ s ] in
+    let cases : (idx < length xs) ⊎ (idx ≡ length xs) = omega only (lt, len_eq) in
+    elim cases [
+      | inl prev ↦
+          get_or-append xs [ s ] (pos 0) idx prev ∙ hall idx prev
+      | inr last ↦
+          ap (λ k. get_or (xs ++ [ s ]) k (pos 0)) last
+            ∙ get_or-append_right xs [ s ] (pos 0) (length xs) omega
+            ∙ ap (λ k. get_or [ s ] k (pos 0)) (let z : length xs - length xs ≡ 0 = omega in z)
+            ∙ hs
+            ∙ ap (λ k. floor_div (amount *ℤ get_or weights k (pos 0)) total_w) (sym last)
+    ]
+
+-- Tail invariant for allocate_first: untouched indices [k..length xs) still hold their exact base share.
+abbrev pub TailIsBase : ℤ → List ℤ → ℕ → ℕ → List ℤ → Type 0
+TailIsBase amount weights total_w k xs =
+    (idx : ℕ) → k ≤ idx → idx < length xs →
+    get_or xs idx (pos 0) ≡ floor_div (amount *ℤ get_or weights idx (pos 0)) total_w
+
+pub TailIsBase-from-base : (amount : ℤ) (weights xs : List ℤ) (total_w : ℕ)
+    → AllBaseShares amount weights total_w xs
+    → TailIsBase amount weights total_w 0 xs
+TailIsBase-from-base _ _ _ _ hall idx _ lt = hall idx lt
+
+pub TailIsBase-skip : (amount : ℤ) (weights xs : List ℤ) (total_w k : ℕ)
+    → TailIsBase amount weights total_w k xs
+    → TailIsBase amount weights total_w (k + 1) xs
+TailIsBase-skip _ _ _ _ _ htail idx ge lt = htail idx (omega only (ge)) lt
+
+pub TailIsBase-set-head : (amount : ℤ) (weights xs : List ℤ) (total_w k : ℕ) (v : ℤ)
+    → TailIsBase amount weights total_w k xs
+    → TailIsBase amount weights total_w (k + 1) (set xs k v)
+TailIsBase-set-head _ _ xs _ k v htail idx ge lt =
+    let len_eq : length (set xs k v) ≡ length xs = length-set xs k v in
+    let idx_lt : idx < length xs = omega only (lt, len_eq) in
+    get_or-set-ne xs k idx v (pos 0) (λ h. absurd (omega only (ge, h)))
+      ∙ htail idx (omega only (ge)) idx_lt
+
+-- Prefix sum helper: sum_z (take (k + 1) xs) == sum_z (take k xs) + get_or xs k 0 (for k < length xs).
+take_step : (xs : List ℤ) (k : ℕ) → k < length xs → take (k + 1) xs ≡ take k xs ++ [ get_or xs k (pos 0) ]
+take_step [] k lt = absurd (omega only (lt))
+take_step (x ∷ _) zero _ = refl
+take_step (x ∷ xs) (suc k) lt =
+    let eq : suc k + 1 ≡ suc (k + 1) = omega in
+    ap (λ n. take n (x ∷ xs)) eq
+      ∙ ap (λ ys. x ∷ ys) (take_step xs k (omega only (lt)))
+
+pub sum_z-take-step : (xs : List ℤ) (k : ℕ)
+    → k < length xs
+    → sum_z (take (k + 1) xs) ≡ sum_z (take k xs) +ℤ get_or xs k (pos 0)
+sum_z-take-step xs k lt =
+    ap sum_z (take_step xs k lt)
+      ∙ sum_z-snoc (take k xs) (get_or xs k (pos 0))
+
+pub take-full : (xs : List ℤ) (n : ℕ) → n ≡ length xs → take n xs ≡ xs
+take-full [] n eq = ap (λ k. take k []) eq
+take-full (x ∷ xs) zero eq = absurd (omega only (eq))
+take-full (x ∷ xs) (suc n) eq = ap (λ ys. x ∷ ys) (take-full xs n (omega only (eq)))
+
+-- Uniqueness of floor_div: if q * d + r == a with 0 < d and r < d, then floor_div a d == q.
+pub floor_div_unique : (a q : ℤ) (d r : ℕ)
+    → 0 < d
+    → r < d
+    → q *ℤ pos d +ℤ pos r ≡ a
+    → floor_div a d ≡ q
+floor_div_unique a q d r d_pos r_lt eq =
+    let fm = floor_div-modulo d d_pos a in
+    let rm = modulo-lt d d_pos a in
+    let q0 = floor_div a d in
+    let r0 = modulo a d in
+    let diff_eq :
+        (positive_part q0 + negative_part q) * d + r0
+        ≡ (positive_part q + negative_part q0) * d + r =
+      omega only (
+        fm, eq,
+        positive_part-mul q0 (pos d), negative_part-mul q0 (pos d),
+        positive_part-mul q (pos d), negative_part-mul q (pos d),
+        integers) in
+    let a_nat = positive_part q0 + negative_part q in
+    let b_nat = positive_part q + negative_part q0 in
+    let ab_eq : a_nat ≡ b_nat =
+      let cases : (a_nat ≡ b_nat) ⊎ (a_nat < b_nat) ⊎ (b_nat < a_nat) = omega in
+      elim cases [
+        | inl h ↦ h
+        | inr rest ↦ elim rest [
+            | inl lt ↦
+                let step : (a_nat + 1) * d ≤ b_nat * d = mul-le-mul_right d (omega only (lt)) in
+                omega only (diff_eq, rm, r_lt, step)
+            | inr gt ↦
+                let step : (b_nat + 1) * d ≤ a_nat * d = mul-le-mul_right d (omega only (gt)) in
+                omega only (diff_eq, rm, r_lt, step)
+          ]
+      ] in
+    eq_of_parts q0 q (omega only (ab_eq))
+
+*ℤ_distrib_nat : (a b : ℤ) (c : ℕ) → (a +ℤ b) *ℤ pos c ≡ a *ℤ pos c +ℤ b *ℤ pos c
+*ℤ_distrib_nat a b c =
+    eq_of_parts _ _ (
+      simp (positive_part-mul, negative_part-mul) (
+        let s : positive_part (a +ℤ b) + (negative_part a + negative_part b)
+                ≡ positive_part a + positive_part b + negative_part (a +ℤ b) = omega integers in
+        let sm : (positive_part (a +ℤ b) + (negative_part a + negative_part b)) * c
+                 ≡ (positive_part a + positive_part b + negative_part (a +ℤ b)) * c =
+          ap (λ k. k * c) s in
+        omega only (sm, integers)))
+
+*ℤ_assoc_nat : (a : ℤ) (m n : ℕ) → (a *ℤ pos m) *ℤ pos n ≡ a *ℤ pos (m * n)
+*ℤ_assoc_nat a m n =
+    eq_of_parts _ _ (simp (positive_part-mul, negative_part-mul) omega)
+
+-- Decomposition identity for overflow-resistant apportionment (non-negative weight w):
+-- floor_div (amount * w) d == floor_div amount d * w + floor_div (pos (modulo amount d) * w) d
+pub decomp_floor_div : (amount w : ℤ) (d : ℕ)
+    → 0 < d
+    → pos 0 ≤ℤ w
+    → floor_div (amount *ℤ w) d
+      ≡ floor_div amount d *ℤ w +ℤ floor_div (pos (modulo amount d) *ℤ w) d
+decomp_floor_div amount w d d_pos w_nn =
+    let wn = positive_part w in
+    let w_is : w ≡ pos wn = eq_of_parts w (pos wn) (omega only (w_nn, integers)) in
+    let res_wn :
+        floor_div (amount *ℤ pos wn) d
+        ≡ floor_div amount d *ℤ pos wn +ℤ floor_div (pos (modulo amount d) *ℤ pos wn) d =
+      let q_a = floor_div amount d in
+      let r_a = modulo amount d in
+      let q2 = floor_div (pos r_a *ℤ pos wn) d in
+      let r2 = modulo (pos r_a *ℤ pos wn) d in
+      let fm1 = floor_div-modulo d d_pos amount in
+      let amt_eq : q_a *ℤ pos d +ℤ pos r_a ≡ amount =
+        eq_of_parts _ _ (
+          omega only (fm1, positive_part-mul q_a (pos d), negative_part-mul q_a (pos d), integers)) in
+      let fm2 = floor_div-modulo d d_pos (pos r_a *ℤ pos wn) in
+      let rw_eq : q2 *ℤ pos d +ℤ pos r2 ≡ pos r_a *ℤ pos wn =
+        eq_of_parts _ _ (
+          omega only (fm2, positive_part-mul q2 (pos d), negative_part-mul q2 (pos d), integers)) in
+      let rm2 = modulo-lt d d_pos (pos r_a *ℤ pos wn) in
+      let s1 : (q_a *ℤ pos wn +ℤ q2) *ℤ pos d +ℤ pos r2
+               ≡ (q_a *ℤ pos wn) *ℤ pos d +ℤ (q2 *ℤ pos d +ℤ pos r2) =
+        ap (λ x. x +ℤ pos r2) (*ℤ_distrib_nat (q_a *ℤ pos wn) q2 d)
+          ∙ +ℤ_assoc ((q_a *ℤ pos wn) *ℤ pos d) (q2 *ℤ pos d) (pos r2) in
+      let comm_mn : wn * d ≡ d * wn = omega in
+      let s2 : (q_a *ℤ pos wn) *ℤ pos d ≡ (q_a *ℤ pos d) *ℤ pos wn =
+        *ℤ_assoc_nat q_a wn d
+          ∙ ap (λ k. q_a *ℤ pos k) comm_mn
+          ∙ sym (*ℤ_assoc_nat q_a d wn) in
+      let s3 : (q_a *ℤ pos d) *ℤ pos wn +ℤ pos r_a *ℤ pos wn ≡ amount *ℤ pos wn =
+        sym (*ℤ_distrib_nat (q_a *ℤ pos d) (pos r_a) wn)
+          ∙ ap (λ x. x *ℤ pos wn) amt_eq in
+      let total : (q_a *ℤ pos wn +ℤ q2) *ℤ pos d +ℤ pos r2 ≡ amount *ℤ pos wn =
+        s1
+          ∙ ap (λ x. (q_a *ℤ pos wn) *ℤ pos d +ℤ x) rw_eq
+          ∙ ap (λ x. x +ℤ pos r_a *ℤ pos wn) s2
+          ∙ s3 in
+      floor_div_unique (amount *ℤ pos wn) (q_a *ℤ pos wn +ℤ q2) d r2 d_pos rm2 total in
+    subst
+      (λ w'. floor_div (amount *ℤ w') d
+             ≡ floor_div amount d *ℤ w' +ℤ floor_div (pos (modulo amount d) *ℤ w') d)
+      (sym w_is) res_wn
+
+-- Zero weight always yields zero exact base share and zero remainder.
+pub zero_weight_base : (amount : ℤ) (total_w : ℕ)
+    → floor_div (amount *ℤ pos 0) total_w ≡ pos 0
+zero_weight_base amount total_w =
+    let z : amount *ℤ pos 0 ≡ pos 0 =
+      eq_of_parts _ _ (omega only (positive_part-mul amount (pos 0), negative_part-mul amount (pos 0), integers)) in
+    ap (λ x. floor_div x total_w) z ∙ ap pos (zero-div total_w)
+
+-- AllInQuota lemmas: empty, append-one (base share), and bump (+1 on a positive-weight base share).
+pub AllInQuota-nil : (amount : ℤ) (weights : List ℤ) (total_w : ℕ)
+    → AllInQuota amount weights total_w []
+AllInQuota-nil _ _ _ idx lt = absurd (omega only (lt))
+
+pub AllInQuota-snoc : (amount : ℤ) (weights shares : List ℤ) (total_w : ℕ) (s : ℤ)
+    → AllInQuota amount weights total_w shares
+    → InQuota amount (get_or weights (length shares) (pos 0)) total_w s
+    → (get_or weights (length shares) (pos 0) ≡ pos 0 → s ≡ pos 0)
+    → AllInQuota amount weights total_w (shares ++ [ s ])
+AllInQuota-snoc amount weights shares total_w s hall inq zok idx lt =
+    let len_eq : length (shares ++ [ s ]) ≡ length shares + 1 = length-append shares [ s ] in
+    let cases : (idx < length shares) ⊎ (idx ≡ length shares) = omega only (lt, len_eq) in
+    elim cases [
+      | inl prev ↦
+          let ge : get_or (shares ++ [ s ]) idx (pos 0) ≡ get_or shares idx (pos 0) =
+            get_or-append shares [ s ] (pos 0) idx prev in
+          subst
+            (λ v. InQuota amount (get_or weights idx (pos 0)) total_w v
+                  × (get_or weights idx (pos 0) ≡ pos 0 → v ≡ pos 0))
+            (sym ge) (hall idx prev)
+      | inr last ↦
+          let ge : get_or (shares ++ [ s ]) idx (pos 0) ≡ s =
+            ap (λ k. get_or (shares ++ [ s ]) k (pos 0)) last
+              ∙ get_or-append_right shares [ s ] (pos 0) (length shares) omega
+              ∙ ap (λ k. get_or [ s ] k (pos 0)) (let z : length shares - length shares ≡ 0 = omega in z) in
+          let w_eq : get_or weights idx (pos 0) ≡ get_or weights (length shares) (pos 0) =
+            ap (λ k. get_or weights k (pos 0)) last in
+          subst
+            (λ wv. InQuota amount wv total_w (get_or (shares ++ [ s ]) idx (pos 0))
+                   × (wv ≡ pos 0 → get_or (shares ++ [ s ]) idx (pos 0) ≡ pos 0))
+            (sym w_eq)
+            (subst
+              (λ v. InQuota amount (get_or weights (length shares) (pos 0)) total_w v
+                    × (get_or weights (length shares) (pos 0) ≡ pos 0 → v ≡ pos 0))
+              (sym ge) (inq, zok))
+    ]
+
+pub AllInQuota-bump : (amount : ℤ) (weights shares : List ℤ) (total_w : ℕ) (target : ℕ) (base_val : ℤ)
+    → AllInQuota amount weights total_w shares
+    → target < length shares
+    → pos 0 <ℤ get_or weights target (pos 0)
+    → base_val ≡ floor_div (amount *ℤ get_or weights target (pos 0)) total_w
+    → AllInQuota amount weights total_w (set shares target (base_val +ℤ pos 1))
+AllInQuota-bump amount weights shares total_w target base_val hall t_lt w_pos is_base idx lt =
+    let len_eq : length (set shares target (base_val +ℤ pos 1)) ≡ length shares =
+      length-set shares target (base_val +ℤ pos 1) in
+    let idx_lt : idx < length shares = omega only (lt, len_eq) in
+    let cases : (idx ≡ target) ⊎ (idx < target) ⊎ (target < idx) = omega in
+    elim cases [
+      | inl same ↦
+          let ge : get_or (set shares target (base_val +ℤ pos 1)) idx (pos 0) ≡ base_val +ℤ pos 1 =
+            ap (λ k. get_or (set shares target (base_val +ℤ pos 1)) k (pos 0)) same
+              ∙ get_or-set_same shares target (base_val +ℤ pos 1) (pos 0) t_lt in
+          let w_eq : get_or weights idx (pos 0) ≡ get_or weights target (pos 0) =
+            ap (λ k. get_or weights k (pos 0)) same in
+          let lo : floor_div (amount *ℤ get_or weights target (pos 0)) total_w ≤ℤ base_val +ℤ pos 1 =
+            omega only (is_base, integers) in
+          let hi : base_val +ℤ pos 1 ≤ℤ floor_div (amount *ℤ get_or weights target (pos 0)) total_w +ℤ pos 1 =
+            omega only (is_base, integers) in
+          let nz : get_or weights target (pos 0) ≡ pos 0 → base_val +ℤ pos 1 ≡ pos 0 =
+            λ h. absurd (omega only (w_pos, h, integers)) in
+          subst
+            (λ wv. InQuota amount wv total_w (get_or (set shares target (base_val +ℤ pos 1)) idx (pos 0))
+                   × (wv ≡ pos 0 → get_or (set shares target (base_val +ℤ pos 1)) idx (pos 0) ≡ pos 0))
+            (sym w_eq)
+            (subst
+              (λ v. InQuota amount (get_or weights target (pos 0)) total_w v
+                    × (get_or weights target (pos 0) ≡ pos 0 → v ≡ pos 0))
+              (sym ge) ((lo, hi), nz))
+      | inr ne_cases ↦
+          let ge : get_or (set shares target (base_val +ℤ pos 1)) idx (pos 0) ≡ get_or shares idx (pos 0) =
+            get_or-set-ne shares target idx (base_val +ℤ pos 1) (pos 0)
+              (λ h. elim ne_cases [ inl l ↦ omega only (l, h) | inr g ↦ omega only (g, h) ]) in
+          subst
+            (λ v. InQuota amount (get_or weights idx (pos 0)) total_w v
+                  × (get_or weights idx (pos 0) ≡ pos 0 → v ≡ pos 0))
+            (sym ge) (hall idx idx_lt)
+    ]
+
+-- AllInQuotaEven lemmas for distribute_even.
+pub AllInQuotaEven-nil : (amount : ℤ) (count : ℕ) → AllInQuotaEven amount count []
+AllInQuotaEven-nil _ _ idx lt = absurd (omega only (lt))
+
+pub AllInQuotaEven-snoc : (amount : ℤ) (count : ℕ) (shares : List ℤ) (s : ℤ)
+    → AllInQuotaEven amount count shares
+    → floor_div amount count ≤ℤ s
+    → s ≤ℤ floor_div amount count +ℤ pos 1
+    → AllInQuotaEven amount count (shares ++ [ s ])
+AllInQuotaEven-snoc amount count shares s hall lo hi idx lt =
+    let len_eq : length (shares ++ [ s ]) ≡ length shares + 1 = length-append shares [ s ] in
+    let cases : (idx < length shares) ⊎ (idx ≡ length shares) = omega only (lt, len_eq) in
+    elim cases [
+      | inl prev ↦
+          let ge : get_or (shares ++ [ s ]) idx (pos 0) ≡ get_or shares idx (pos 0) =
+            get_or-append shares [ s ] (pos 0) idx prev in
+          subst
+            (λ v. (floor_div amount count ≤ℤ v) × (v ≤ℤ floor_div amount count +ℤ pos 1))
+            (sym ge) (hall idx prev)
+      | inr last ↦
+          let ge : get_or (shares ++ [ s ]) idx (pos 0) ≡ s =
+            ap (λ k. get_or (shares ++ [ s ]) k (pos 0)) last
+              ∙ get_or-append_right shares [ s ] (pos 0) (length shares) omega
+              ∙ ap (λ k. get_or [ s ] k (pos 0)) (let z : length shares - length shares ≡ 0 = omega in z) in
+          subst
+            (λ v. (floor_div amount count ≤ℤ v) × (v ≤ℤ floor_div amount count +ℤ pos 1))
+            (sym ge) (lo, hi)
+    ]
 
 -- Sum of `n` copies of `q` is `q * n`.
 pub sum_z-replicate : (n : ℕ) (q : ℤ) → sum_z (replicate n q) ≡ q *ℤ pos n
@@ -44,14 +372,6 @@ sum_z-replicate (suc n) q =
           positive_part-mul q (pos n), negative_part-mul q (pos n),
           positive_part-mul q (pos (suc n)), negative_part-mul q (pos (suc n)),
           integers))
-
--- Zero weight always yields zero exact base share and zero remainder.
-pub zero_weight_base : (amount : ℤ) (total_w : ℕ)
-    → floor_div (amount *ℤ pos 0) total_w ≡ pos 0
-zero_weight_base amount total_w =
-    let z : amount *ℤ pos 0 ≡ pos 0 =
-      eq_of_parts _ _ (omega only (positive_part-mul amount (pos 0), negative_part-mul amount (pos 0), integers)) in
-    ap (λ x. floor_div x total_w) z ∙ ap pos (zero-div total_w)
 
 -- Distributing `k` remainder pennies into `xs` by incrementing `k` valid indices increases
 -- `sum_z` by `pos k`.

@@ -5,8 +5,84 @@ from RattleGenerated.Prelude use ThisTarget
 mod proofs ⦃this_target : ThisTarget⦄ where
 
 from Rattle.core.specs.Lemmas.Auto use with_elements
+from Rattle.fin_allocate.crate.needs use
+    allocate_first-base-preserved-goal,
+    allocate_first-distribute-preserved-goal,
+    apportion-base-preserved-goal,
+    apportion-distribute-preserved-goal
+from Rattle.fin_allocate.specs use
+    AllBaseShares-nil, AllBaseShares-snoc, AllInQuota-bump, AllInQuota-nil, AllInQuota-snoc,
+    AllInQuotaEven-nil, AllInQuotaEven-snoc, AllNonNegUpto-step, AllNonNegUpto-zero,
+    TailIsBase-from-base, TailIsBase-set-head, TailIsBase-skip, decomp_floor_div,
+    sum_z-take-step, take-full, zero_weight_base
 from Rattle.fin_money.specs.Sums use sum_z-append, sum_z-inc_at, sum_z-set, sum_z-snoc
+from RattleIntegers.Integer use floor_div, magnitude, pos, ◌*ℤ◌
 from RattleIntegers.Proofs.Integer use integers
+from native.List use get_or, length
 from std.List use append-nil, append_assoc
+from std.Logic use inl, inr
+from std.Path use ◌≡◌
 
-pub ruleset default_tactic = (with_elements, integers, append-nil, append_assoc, sum_z-append, sum_z-snoc, sum_z-inc_at, sum_z-set)
+pub ruleset default_tactic = (
+    with_elements, integers, append-nil, append_assoc,
+    sum_z-append, sum_z-snoc, sum_z-inc_at, sum_z-set,
+    sum_z-take-step, take-full,
+    AllNonNegUpto-zero, AllNonNegUpto-step,
+    AllBaseShares-nil, AllBaseShares-snoc,
+    AllInQuota-nil, AllInQuota-snoc, AllInQuota-bump,
+    AllInQuotaEven-nil, AllInQuotaEven-snoc,
+    TailIsBase-from-base, TailIsBase-skip, TailIsBase-set-head,
+    decomp_floor_div, zero_weight_base,
+)
+
+pub apportion-base-preserved {𝓁} : apportion-base-preserved-goal {𝓁}
+apportion-base-preserved known =
+    let w_nn = known.validate.invariant.2 known.base.j (grind default_tactic) in
+    let w_at : get_or known.args.weights.now (length known.base.shares) (pos 0) ≡ known.element-weights.value =
+      grind default_tactic in
+    elim known.if-w-eq0.branch [
+      | inl way ↦
+          let zb = zero_weight_base known.args.amount (magnitude known.validate.total_w) in
+          grind (default_tactic, zb)
+      | inr way ↦
+          let dc = decomp_floor_div known.args.amount known.element-weights.value (magnitude known.validate.total_w) (grind default_tactic) (grind (default_tactic, w_nn)) in
+          let bs_eq : known.if-w-eq0.value-field-0 ≡ floor_div (known.args.amount *ℤ known.element-weights.value) (magnitude known.validate.total_w) =
+            grind only (dc, way.value-field-0-is, way.checked_mul-p1.ensures.value, way.in-Some-checked_mul.is, way.checked_mul-rw.ensures.value, way.in-Some-checked_mul-2.is, way.checked_div_euclid-p2.ensures.value, way.in-Some-checked_div_euclid-2.is, way.checked_add-b.ensures.value, way.in-Some-checked_add.is, known.checked_div_euclid-q_a.ensures.value, known.in-Some-checked_div_euclid.is, known.checked_rem_euclid-r_a.ensures.value, known.in-Some-checked_rem_euclid.is, known.if-total_w-le0.is, integers) in
+          let snoc_iq = AllInQuota-snoc known.args.amount known.args.weights.now known.base.shares (magnitude known.validate.total_w) known.if-w-eq0.value-field-0 known.base.invariant.6 (grind only (bs_eq, w_at, integers)) (λ h. grind only (h, w_at, way.if-w-eq0.is)) in
+          let snoc_bs = AllBaseShares-snoc known.args.amount known.args.weights.now known.base.base_shares (magnitude known.validate.total_w) known.if-w-eq0.value-field-0 known.base.invariant.7 (grind only (bs_eq, w_at, known.base.invariant.1, known.base.invariant.2)) in
+          ( omega only (known.base-test.is, known.j.is),
+            grind only (known.base.invariant.1, known.push.ensures.value, known.j.is, with_elements),
+            grind only (known.base.invariant.2, known.push-2.ensures.value, known.j.is, with_elements),
+            grind only (known.base.invariant.3, known.push-3.ensures.value, known.j.is, with_elements),
+            grind only (known.base.invariant.4, known.push-4.ensures.value, known.j.is, with_elements),
+            grind only (known.base.invariant.5, known.push.ensures.value, known.checked_add-2.ensures.value, known.in-Some-checked_add-2.is, sum_z-snoc, integers),
+            grind only (snoc_iq, known.push.ensures.value),
+            grind only (snoc_bs, known.push-2.ensures.value) )
+    ]
+
+pub apportion-distribute-preserved {𝓁} : apportion-distribute-preserved-goal {𝓁}
+apportion-distribute-preserved known =
+    let is_base = known.base.invariant.7 known.element-value.value (grind default_tactic) in
+    grind (default_tactic, is_base)
+
+pub allocate_first-base-preserved {𝓁} : allocate_first-base-preserved-goal {𝓁}
+allocate_first-base-preserved known =
+    let w_nn = known.validate.invariant.2 known.base.j (grind default_tactic) in
+    elim known.if-w-eq0.branch [
+      | inl way ↦
+          let zb = zero_weight_base known.args.amount (magnitude known.validate.total_w) in
+          grind (default_tactic, zb)
+      | inr way ↦
+          let dc = decomp_floor_div known.args.amount known.element-weights.value (magnitude known.validate.total_w) (grind default_tactic) (grind (default_tactic, w_nn)) in
+          grind (default_tactic, dc)
+    ]
+
+pub allocate_first-distribute-preserved {𝓁} : allocate_first-distribute-preserved-goal {𝓁}
+allocate_first-distribute-preserved known =
+    elim known.if-weights-gt0.branch [
+      | inl way ↦
+          let is_base = known.distribute.invariant.5 known.distribute.k omega (grind default_tactic) in
+          grind (default_tactic, is_base)
+      | inr way ↦
+          grind default_tactic
+    ]

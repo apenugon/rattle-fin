@@ -5,8 +5,39 @@ from RattleGenerated.Prelude use ThisTarget
 mod proofs ⦃this_target : ThisTarget⦄ where
 
 from Rattle.core.specs.Lemmas.Auto use with_elements
-from Rattle.fin_ledger.specs use balanced_append, currency_sum-append, currency_sum-snoc, interpolate_balances
+from Rattle.fin_ledger.crate.needs use impl-TrialBalance-apply-apply_loop-preserved-goal
+from Rattle.fin_ledger.specs use
+    BalancedPrefix-step, BalancedPrefix-zero, all_cur_zero_nil, all_cur_zero_of_prefix,
+    balanced_append, currency_sum-append, currency_sum-snoc, interpolate_balances,
+    sum_cur-append, sum_cur-set-add, sum_cur-snoc, sum_cur-take-step, take-full-gen
+from Rattle.fin_ledger.types use AccountBalance, Posting
 from RattleIntegers.Proofs.Integer use integers
 from std.List use append-nil, append_assoc
+from std.Logic use inl, inr
 
-pub ruleset default_tactic = (with_elements, integers, append-nil, append_assoc, currency_sum-append, currency_sum-snoc, balanced_append, interpolate_balances)
+pub ruleset default_tactic = (
+    with_elements, integers, append-nil, append_assoc,
+    currency_sum-append, currency_sum-snoc, balanced_append, interpolate_balances,
+    sum_cur-append, sum_cur-snoc, sum_cur-take-step, sum_cur-set-add, take-full-gen,
+    BalancedPrefix-zero, BalancedPrefix-step, all_cur_zero_of_prefix, all_cur_zero_nil,
+)
+
+pub impl-TrialBalance-apply-apply_loop-preserved {𝓁} : impl-TrialBalance-apply-apply_loop-preserved-goal {𝓁}
+impl-TrialBalance-apply-apply_loop-preserved known =
+    ( grind default_tactic,
+      λ cur.
+        let prev = known.apply_loop.invariant.1 cur in
+        let step_p = sum_cur-take-step (λ (p : Posting). p.currency_id) (λ (p : Posting). p.amount) cur known.postings-ps.result.now known.apply_loop.i known.element-ps.value known.element-ps.is in
+        elim known.after-find_entry.branch [
+          | inl found_way ↦
+              let upd = sum_cur-set-add (λ (e : AccountBalance). e.currency_id) (λ (e : AccountBalance). e.balance) cur known.apply_loop.next_entries known.find_entry.j found_way.element-value-4.value (record { account_id = found_way.element-value-4.value.account_id; currency_id = found_way.element-value-4.value.currency_id; balance = found_way.in-Some.field-0; }) known.element-ps.value.amount (grind (default_tactic, found_way.element-value-4.is, found_way.deref_mut.ensures.before)) (grind default_tactic) (grind (default_tactic, found_way.checked_add.ensures.value, found_way.in-Some.is, found_way.element-value-3.is, found_way.deref-then-currency_id-currency_id.ensures.value, found_way.element-value-4.is, found_way.deref_mut.ensures.before)) in
+              elim known.if-not-found.branch [
+                | inl nf ↦ absurd (grind only (nf.if-not-found.is, found_way.found-is))
+                | inr f ↦ grind (default_tactic, prev, step_p, upd)
+              ]
+          | inr not_found_way ↦
+              elim known.if-not-found.branch [
+                | inl nf ↦ grind (default_tactic, prev, step_p)
+                | inr f ↦ absurd (grind only (f.if-not-found.is, not_found_way.found-is))
+              ]
+        ] )

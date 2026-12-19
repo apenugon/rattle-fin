@@ -6,6 +6,7 @@ mod invariants ⦃this_target : ThisTarget⦄ where
 
 from Rattle.fin_money.crate.given use
     format_decimal-given, impl-Money-trim_scale-given, pow_i128-given
+from Rattle.fin_money.specs use ValueEq
 from RattleGenerated.Prelude use length, pos, ℕ, ℤ, ⊤, ◌+◌, ◌-◌, ◌<ℤ◌, ◌^◌, ◌≡◌, ◌≤◌
 
 abbrev pub pow_i128 {𝓁} : pow_i128-given {𝓁, _}
@@ -16,7 +17,9 @@ pow_i128 = record {
 
 abbrev pub impl-Money-trim_scale {𝓁} : impl-Money-trim_scale-given {𝓁, _}
 impl-Money-trim_scale = record {
-  trim = λ now. now.sc ≤ 18;
+  trim = λ now. (now.sc ≤ now.self.scale)
+      × (now.sc ≤ 18)
+      × ValueEq now.self.currency.base now.self.amount now.self.scale now.amt now.sc;
   trim-measure = λ now. now.sc;
 }
 

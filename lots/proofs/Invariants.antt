@@ -11,7 +11,7 @@ from Rattle.fin_lots.crate.given use
     impl-Inventory-total_units_of-given, impl-LotBook-apply_split-given,
     impl-LotBook-reduce-given, impl-LotBook-total_cost_basis-given,
     impl-LotBook-total_units-given, pick_lot_index-given
-from Rattle.fin_lots.specs use sum_field
+from Rattle.fin_lots.specs use HifoMaxPrefix, sum_field
 from Rattle.fin_lots.types use Lot
 from RattleGenerated.Prelude use Some, length, pos, ℕ, ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌<◌, ◌≡◌, ◌≤◌
 from native.Bool use ltb
@@ -69,7 +69,9 @@ impl-LotBook-reduce = record {
 
 abbrev pub pick_lot_index {𝓁} : pick_lot_index-given {𝓁, _}
 pick_lot_index = record {
-  hifo_scan = λ now. (now.i ≤ now.n) × (now.best < now.n);
+  hifo_scan = λ now. (now.i ≤ now.n)
+      × (now.best < now.n)
+      × HifoMaxPrefix (λ (l : Lot). l.total_cost) (λ (l : Lot). l.units) now.lots.now now.best now.i;
   hifo_scan-measure = λ now. now.n - now.i;
 }
 

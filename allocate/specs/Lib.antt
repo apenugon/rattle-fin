@@ -243,6 +243,59 @@ decomp_floor_div amount w d d_pos w_nn =
              ≡ floor_div amount d *ℤ w' +ℤ floor_div (pos (modulo amount d) *ℤ w') d)
       (sym w_is) res_wn
 
+-- Decomposition identity for remainder: modulo (amount * w) d == modulo (pos (modulo amount d) * w) d.
+pub decomp_modulo : (amount w : ℤ) (d : ℕ)
+    → 0 < d
+    → pos 0 ≤ℤ w
+    → modulo (amount *ℤ w) d ≡ modulo (pos (modulo amount d) *ℤ w) d
+decomp_modulo amount w d d_pos w_nn =
+    let wn = positive_part w in
+    let w_is : w ≡ pos wn = eq_of_parts w (pos wn) (omega only (w_nn, integers)) in
+    let res_wn : modulo (amount *ℤ pos wn) d ≡ modulo (pos (modulo amount d) *ℤ pos wn) d =
+      let q_a = floor_div amount d in
+      let r_a = modulo amount d in
+      let q2 = floor_div (pos r_a *ℤ pos wn) d in
+      let r2 = modulo (pos r_a *ℤ pos wn) d in
+      let fm1 = floor_div-modulo d d_pos amount in
+      let amt_eq : q_a *ℤ pos d +ℤ pos r_a ≡ amount =
+        eq_of_parts _ _ (
+          omega only (fm1, positive_part-mul q_a (pos d), negative_part-mul q_a (pos d), integers)) in
+      let fm2 = floor_div-modulo d d_pos (pos r_a *ℤ pos wn) in
+      let rw_eq : q2 *ℤ pos d +ℤ pos r2 ≡ pos r_a *ℤ pos wn =
+        eq_of_parts _ _ (
+          omega only (fm2, positive_part-mul q2 (pos d), negative_part-mul q2 (pos d), integers)) in
+      let s1 : (q_a *ℤ pos wn +ℤ q2) *ℤ pos d +ℤ pos r2
+               ≡ (q_a *ℤ pos wn) *ℤ pos d +ℤ (q2 *ℤ pos d +ℤ pos r2) =
+        ap (λ x. x +ℤ pos r2) (*ℤ_distrib_nat (q_a *ℤ pos wn) q2 d)
+          ∙ +ℤ_assoc ((q_a *ℤ pos wn) *ℤ pos d) (q2 *ℤ pos d) (pos r2) in
+      let comm_mn : wn * d ≡ d * wn = omega in
+      let s2 : (q_a *ℤ pos wn) *ℤ pos d ≡ (q_a *ℤ pos d) *ℤ pos wn =
+        *ℤ_assoc_nat q_a wn d
+          ∙ ap (λ k. q_a *ℤ pos k) comm_mn
+          ∙ sym (*ℤ_assoc_nat q_a d wn) in
+      let s3 : (q_a *ℤ pos d) *ℤ pos wn +ℤ pos r_a *ℤ pos wn ≡ amount *ℤ pos wn =
+        sym (*ℤ_distrib_nat (q_a *ℤ pos d) (pos r_a) wn)
+          ∙ ap (λ x. x *ℤ pos wn) amt_eq in
+      let total : (q_a *ℤ pos wn +ℤ q2) *ℤ pos d +ℤ pos r2 ≡ amount *ℤ pos wn =
+        s1
+          ∙ ap (λ x. (q_a *ℤ pos wn) *ℤ pos d +ℤ x) rw_eq
+          ∙ ap (λ x. x +ℤ pos r_a *ℤ pos wn) s2
+          ∙ s3 in
+      let q_eq : floor_div (amount *ℤ pos wn) d ≡ q_a *ℤ pos wn +ℤ q2 =
+        decomp_floor_div amount (pos wn) d d_pos (omega integers) in
+      let fm_full = floor_div-modulo d d_pos (amount *ℤ pos wn) in
+      let full_eq : floor_div (amount *ℤ pos wn) d *ℤ pos d +ℤ pos (modulo (amount *ℤ pos wn) d) ≡ amount *ℤ pos wn =
+        eq_of_parts _ _ (
+          omega only (fm_full, positive_part-mul (floor_div (amount *ℤ pos wn) d) (pos d), negative_part-mul (floor_div (amount *ℤ pos wn) d) (pos d), integers)) in
+      let same_sum : (q_a *ℤ pos wn +ℤ q2) *ℤ pos d +ℤ pos (modulo (amount *ℤ pos wn) d)
+                     ≡ (q_a *ℤ pos wn +ℤ q2) *ℤ pos d +ℤ pos r2 =
+        ap (λ q. q *ℤ pos d +ℤ pos (modulo (amount *ℤ pos wn) d)) (sym q_eq)
+          ∙ full_eq ∙ sym total in
+      omega only (same_sum, integers) in
+    subst
+      (λ w'. modulo (amount *ℤ w') d ≡ modulo (pos (modulo amount d) *ℤ w') d)
+      (sym w_is) res_wn
+
 -- Zero weight always yields zero exact base share and zero remainder.
 pub zero_weight_base : (amount : ℤ) (total_w : ℕ)
     → floor_div (amount *ℤ pos 0) total_w ≡ pos 0
@@ -250,6 +303,126 @@ zero_weight_base amount total_w =
     let z : amount *ℤ pos 0 ≡ pos 0 =
       eq_of_parts _ _ (omega only (positive_part-mul amount (pos 0), negative_part-mul amount (pos 0), integers)) in
     ap (λ x. floor_div x total_w) z ∙ ap pos (zero-div total_w)
+
+pub zero_weight_mod : (amount : ℤ) (total_w : ℕ)
+    → 0 < total_w
+    → modulo (amount *ℤ pos 0) total_w ≡ 0
+zero_weight_mod amount total_w d_pos =
+    let z : amount *ℤ pos 0 ≡ pos 0 =
+      eq_of_parts _ _ (omega only (positive_part-mul amount (pos 0), negative_part-mul amount (pos 0), integers)) in
+    let m0 : modulo (pos 0) total_w ≡ 0 =
+      let fm = floor_div-modulo total_w d_pos (pos 0) in
+      let rm = modulo-lt total_w d_pos (pos 0) in
+      let f0 : floor_div (pos 0) total_w ≡ pos 0 = ap pos (zero-div total_w) in
+      omega only (fm, rm, f0, positive_part-mul (pos 0) (pos total_w), negative_part-mul (pos 0) (pos total_w), integers) in
+    ap (λ x. modulo x total_w) z ∙ m0
+
+-- Every stored remainder equals `pos (modulo (amount * weights[idx]) total_w)`.
+abbrev pub AllRemainders : ℤ → List ℤ → ℕ → List ℤ → Type 0
+AllRemainders amount weights total_w rems =
+    (idx : ℕ) → idx < length rems →
+    get_or rems idx (pos 0) ≡ pos (modulo (amount *ℤ get_or weights idx (pos 0)) total_w)
+
+pub AllRemainders-nil : (amount : ℤ) (weights : List ℤ) (total_w : ℕ)
+    → AllRemainders amount weights total_w []
+AllRemainders-nil _ _ _ idx lt = absurd (omega only (lt))
+
+pub AllRemainders-snoc : (amount : ℤ) (weights rems : List ℤ) (total_w : ℕ) (r : ℤ)
+    → AllRemainders amount weights total_w rems
+    → r ≡ pos (modulo (amount *ℤ get_or weights (length rems) (pos 0)) total_w)
+    → AllRemainders amount weights total_w (rems ++ [ r ])
+AllRemainders-snoc amount weights rems total_w r hall hr idx lt =
+    let len_eq : length (rems ++ [ r ]) ≡ length rems + 1 = length-append rems [ r ] in
+    let cases : (idx < length rems) ⊎ (idx ≡ length rems) = omega only (lt, len_eq) in
+    elim cases [
+      | inl prev ↦ get_or-append rems [ r ] (pos 0) idx prev ∙ hall idx prev
+      | inr last ↦
+          ap (λ k. get_or (rems ++ [ r ]) k (pos 0)) last
+            ∙ get_or-append_right rems [ r ] (pos 0) (length rems) omega
+            ∙ ap (λ k. get_or [ r ] k (pos 0)) (let z : length rems - length rems ≡ 0 = omega in z)
+            ∙ hr
+            ∙ ap (λ k. pos (modulo (amount *ℤ get_or weights k (pos 0)) total_w)) (sym last)
+    ]
+
+-- Hamilton largest-remainder priority optimality:
+-- Whenever index `i` received a +1 remainder penny above its floor quota and positive-weight index `j`
+-- did not, `i`'s exact fractional remainder is >= `j`'s.
+abbrev pub IsHamiltonOptimal : ℤ → List ℤ → ℕ → List ℤ → Type 0
+IsHamiltonOptimal amount weights total_w shares =
+    (i j : ℕ) → i < length shares → j < length shares →
+    get_or shares i (pos 0) ≡ floor_div (amount *ℤ get_or weights i (pos 0)) total_w +ℤ pos 1 →
+    get_or shares j (pos 0) ≡ floor_div (amount *ℤ get_or weights j (pos 0)) total_w →
+    pos 0 <ℤ get_or weights j (pos 0) →
+    modulo (amount *ℤ get_or weights j (pos 0)) total_w
+    ≤ modulo (amount *ℤ get_or weights i (pos 0)) total_w
+
+-- Vacuously holds when all shares equal their base shares (e.g., rem_count == 0).
+pub hamilton_of_all_base : (amount : ℤ) (weights shares : List ℤ) (total_w : ℕ)
+    → AllBaseShares amount weights total_w shares
+    → IsHamiltonOptimal amount weights total_w shares
+hamilton_of_all_base _ _ _ _ hbase i _ ilt _ hi _ _ =
+    let bi = hbase i ilt in
+    absurd (omega only (hi, bi, integers))
+
+-- Prefix invariants for certified Hamilton post-check.
+abbrev pub HamiltonOuter : ℤ → List ℤ → ℕ → List ℤ → ℕ → Type 0
+HamiltonOuter amount weights total_w shares bound =
+    (i j : ℕ) → i < bound → j < length shares →
+    get_or shares i (pos 0) ≡ floor_div (amount *ℤ get_or weights i (pos 0)) total_w +ℤ pos 1 →
+    get_or shares j (pos 0) ≡ floor_div (amount *ℤ get_or weights j (pos 0)) total_w →
+    pos 0 <ℤ get_or weights j (pos 0) →
+    modulo (amount *ℤ get_or weights j (pos 0)) total_w
+    ≤ modulo (amount *ℤ get_or weights i (pos 0)) total_w
+
+abbrev pub HamiltonInner : ℤ → List ℤ → ℕ → List ℤ → ℕ → ℕ → Type 0
+HamiltonInner amount weights total_w shares i bound =
+    (j : ℕ) → j < bound →
+    get_or shares j (pos 0) ≡ floor_div (amount *ℤ get_or weights j (pos 0)) total_w →
+    pos 0 <ℤ get_or weights j (pos 0) →
+    modulo (amount *ℤ get_or weights j (pos 0)) total_w
+    ≤ modulo (amount *ℤ get_or weights i (pos 0)) total_w
+
+pub HamiltonOuter-zero : (amount : ℤ) (weights shares : List ℤ) (total_w : ℕ)
+    → HamiltonOuter amount weights total_w shares 0
+HamiltonOuter-zero _ _ _ _ _ _ lt _ _ _ _ = absurd (omega only (lt))
+
+pub HamiltonInner-zero : (amount : ℤ) (weights shares : List ℤ) (total_w i : ℕ)
+    → HamiltonInner amount weights total_w shares i 0
+HamiltonInner-zero _ _ _ _ _ _ lt _ _ = absurd (omega only (lt))
+
+pub HamiltonInner-step : (amount : ℤ) (weights shares : List ℤ) (total_w i j : ℕ)
+    → HamiltonInner amount weights total_w shares i j
+    → (get_or shares j (pos 0) ≡ floor_div (amount *ℤ get_or weights j (pos 0)) total_w
+       → pos 0 <ℤ get_or weights j (pos 0)
+       → modulo (amount *ℤ get_or weights j (pos 0)) total_w
+         ≤ modulo (amount *ℤ get_or weights i (pos 0)) total_w)
+    → HamiltonInner amount weights total_w shares i (j + 1)
+HamiltonInner-step amount weights shares total_w i j hprev hstep k lt hk wk =
+    let cases : (k < j) ⊎ (k ≡ j) = omega only (lt) in
+    elim cases [
+      | inl prev ↦ hprev k prev hk wk
+      | inr eq ↦
+          subst (λ idx. modulo (amount *ℤ get_or weights idx (pos 0)) total_w ≤ modulo (amount *ℤ get_or weights i (pos 0)) total_w)
+            (sym eq)
+            (hstep
+              (subst (λ idx. get_or shares idx (pos 0) ≡ floor_div (amount *ℤ get_or weights idx (pos 0)) total_w) eq hk)
+              (subst (λ idx. pos 0 <ℤ get_or weights idx (pos 0)) eq wk))
+    ]
+
+pub HamiltonOuter-step : (amount : ℤ) (weights shares : List ℤ) (total_w i : ℕ)
+    → HamiltonOuter amount weights total_w shares i
+    → (get_or shares i (pos 0) ≡ floor_div (amount *ℤ get_or weights i (pos 0)) total_w +ℤ pos 1
+       → HamiltonInner amount weights total_w shares i (length shares))
+    → HamiltonOuter amount weights total_w shares (i + 1)
+HamiltonOuter-step amount weights shares total_w i hprev hstep k j klt jlt hk hj wj =
+    let cases : (k < i) ⊎ (k ≡ i) = omega only (klt) in
+    elim cases [
+      | inl prev ↦ hprev k j prev jlt hk hj wj
+      | inr eq ↦
+          let hi = subst (λ idx. get_or shares idx (pos 0) ≡ floor_div (amount *ℤ get_or weights idx (pos 0)) total_w +ℤ pos 1) eq hk in
+          subst (λ idx. modulo (amount *ℤ get_or weights j (pos 0)) total_w ≤ modulo (amount *ℤ get_or weights idx (pos 0)) total_w)
+            (sym eq) (hstep hi j jlt hj wj)
+    ]
 
 -- AllInQuota lemmas: empty, append-one (base share), and bump (+1 on a positive-weight base share).
 pub AllInQuota-nil : (amount : ℤ) (weights : List ℤ) (total_w : ℕ)

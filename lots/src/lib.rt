@@ -16,8 +16,8 @@ mod tests;
 
 use fin_money::{FinError, RoundingMode, div_round};
 
-ghost { from Rattle.fin_lots.specs use sum_field };
-ghost { from Rattle.fin_lots.types use Lot, RealizedDisposal };
+ghost { from Rattle.fin_lots.specs use IsHifoMax, sum_field };
+ghost { from Rattle.fin_lots.types use BookingMethod, Fifo, Lifo, Hifo, Lot, RealizedDisposal };
 ghost { from RattleIntegers.Integer use pos };
 
 /// Lot matching / booking method.
@@ -386,7 +386,10 @@ impl LotBook {
         let mut step: usize = 0;
 
         'consume: while to_sell > 0 && !staged.is_empty() && step <= max_steps {
-            let pick = pick_lot_index(staged.as_slice(), method);
+            let pick = match pick_lot_index(staged.as_slice(), method) {
+                Ok(idx) => idx,
+                Err(e) => return Err(e),
+            };
             let lot = staged[pick];
             if lot.units <= to_sell {
                 // Consume whole lot
@@ -447,38 +450,41 @@ impl LotBook {
     }
 }
 
-/// Pick the next lot index for FIFO (0), LIFO (len - 1), or HIFO (highest unit cost, using
-/// overflow-safe cross-multiplication or checked division).
+/// Pick the next lot index for FIFO (0), LIFO (len - 1), or HIFO (exact highest unit cost
+/// via overflow-checked cross-multiplication, guaranteeing exact rational dominance).
 #[total]
-fn pick_lot_index(lots: &[Lot], method: BookingMethod) -> usize
+pub fn pick_lot_index(lots: &[Lot], method: BookingMethod) -> Result<usize, FinError>
     requires { 0 < length lots.now }
-    ensures { result < length lots.now }
+    ensures {
+        (idx : ℕ) → result ≡ Ok idx →
+        (idx < length lots.now)
+        × (method ≡ Fifo → idx ≡ 0)
+        × (method ≡ Lifo → idx ≡ length lots.now - 1)
+        × (method ≡ Hifo → IsHifoMax (λ (l : Lot). l.total_cost) (λ (l : Lot). l.units) lots.now idx)
+    }
 {
     let n = lots.len();
     match method {
-        BookingMethod::Fifo => 0,
-        BookingMethod::Lifo => n - 1,
+        BookingMethod::Fifo => Ok(0),
+        BookingMethod::Lifo => Ok(n - 1),
         BookingMethod::Hifo => {
             let mut best: usize = 0;
             let mut i: usize = 1;
             'hifo_scan: while i < n {
-                // Compare lots[i].total_cost / lots[i].units vs lots[best].total_cost / lots[best].units
-                // via checked cross-multiplication, falling back to integer quotient comparison.
-                let better = match (
-                    lots[i].total_cost.checked_mul(lots[best].units),
-                    lots[best].total_cost.checked_mul(lots[i].units),
-                ) {
-                    (Some(lhs), Some(rhs)) => lhs > rhs,
-                    _ => (lots[i].total_cost / lots[i].units) > (lots[best].total_cost / lots[best].units),
+                let Some(lhs) = lots[i].total_cost.checked_mul(lots[best].units) else {
+                    return Err(FinError::Overflow);
                 };
-                if better {
+                let Some(rhs) = lots[best].total_cost.checked_mul(lots[i].units) else {
+                    return Err(FinError::Overflow);
+                };
+                if lhs > rhs {
                     best = i;
                 }
                 i += 1;
             }
-            best
+            Ok(best)
         }
-        _ => 0,
+        _ => Ok(0),
     }
 }
 

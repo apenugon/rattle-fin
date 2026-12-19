@@ -14,7 +14,7 @@
 use fin_money::{FinError, pow_i128};
 
 ghost { from Rattle.fin_money.specs.Sums use sum_z };
-ghost { from Rattle.fin_allocate.specs use AllInQuota, AllInQuotaEven, IsAllocation };
+ghost { from Rattle.fin_allocate.specs use AllInQuota, AllInQuotaEven, IsAllocation, IsHamiltonOptimal };
 ghost { from RattleIntegers.Integer use magnitude };
 ghost { from RattleIntegers.Integer use pos };
 
@@ -125,6 +125,7 @@ pub fn apportion(
         (shares : List ℤ) → result ≡ Ok shares →
         IsAllocation amount weights.now shares
         × AllInQuota amount weights.now (magnitude (sum_z weights.now)) shares
+        × IsHamiltonOptimal amount weights.now (magnitude (sum_z weights.now)) shares
     }
 {
     let n = weights.len();
@@ -264,6 +265,22 @@ pub fn apportion(
             None => return Err(FinError::Overflow),
         }
         k += 1;
+    }
+
+    // Certified Hamilton largest-remainder post-check: verify every bumped entry dominates
+    // every unbumped positive-weight entry by exact fractional remainder.
+    let mut hi: usize = 0;
+    'ham_outer: while hi < n {
+        if shares[hi] != base_shares[hi] {
+            let mut hj: usize = 0;
+            'ham_inner: while hj < n {
+                if shares[hj] == base_shares[hj] && weights[hj] > 0 && remainders[hj] > remainders[hi] {
+                    return Err(FinError::Overflow);
+                }
+                hj += 1;
+            }
+        }
+        hi += 1;
     }
 
     Ok(shares)

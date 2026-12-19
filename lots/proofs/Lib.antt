@@ -5,8 +5,12 @@ from RattleGenerated.Prelude use ThisTarget
 mod proofs ⦃this_target : ThisTarget⦄ where
 
 from Rattle.core.specs.Lemmas.Auto use with_elements
-from Rattle.fin_lots.crate.needs use impl-LotBook-reduce-consume-preserved-goal
+from Rattle.fin_lots.crate.needs use
+    impl-LotBook-reduce-consume-preserved-goal,
+    pick_lot_index-hifo_scan-preserved-goal,
+    pick_lot_index-returns-goal
 from Rattle.fin_lots.specs use
+    HifoMaxPrefix-keep, HifoMaxPrefix-one, HifoMaxPrefix-replace, hifo_max_of_prefix,
     partial_lot_conserves, split_preserves_cost_basis, sum_field-append, sum_field-set-sub,
     sum_field-snoc, sum_field-take-step, take-full-gen, total_cost-append, total_cost-snoc,
     total_units-append, total_units-snoc
@@ -20,6 +24,7 @@ pub ruleset default_tactic = (
     total_units-append, total_cost-append, total_units-snoc, total_cost-snoc,
     sum_field-append, sum_field-snoc, sum_field-take-step, sum_field-set-sub, take-full-gen,
     partial_lot_conserves, split_preserves_cost_basis,
+    HifoMaxPrefix-one, HifoMaxPrefix-keep, HifoMaxPrefix-replace, hifo_max_of_prefix,
 )
 
 pub impl-LotBook-reduce-consume-preserved {𝓁} : impl-LotBook-reduce-consume-preserved-goal {𝓁}
@@ -36,7 +41,40 @@ impl-LotBook-reduce-consume-preserved known =
             date = known.element-value.value.date;
             label = known.element-value.value.label;
           } in
-          let u_con = sum_field-set-sub (λ (l : Lot). l.units) known.consume.staged known.pick_lot_index-pick.result partial.element-value-2.value new_lot known.consume.to_sell (grind default_tactic) (grind default_tactic) in
-          let c_con = sum_field-set-sub (λ (l : Lot). l.total_cost) known.consume.staged known.pick_lot_index-pick.result partial.element-value-2.value new_lot partial.in-Ok-proportion_cost-3.field-0 (grind default_tactic) (grind default_tactic) in
+          let u_con = sum_field-set-sub (λ (l : Lot). l.units) known.consume.staged known.in-Ok-pick_lot_index.field-0 partial.element-value-2.value new_lot known.consume.to_sell (grind default_tactic) (grind default_tactic) in
+          let c_con = sum_field-set-sub (λ (l : Lot). l.total_cost) known.consume.staged known.in-Ok-pick_lot_index.field-0 partial.element-value-2.value new_lot partial.in-Ok-proportion_cost-3.field-0 (grind default_tactic) (grind default_tactic) in
           grind (default_tactic, u_con, c_con)
+    ]
+
+pub pick_lot_index-hifo_scan-preserved {𝓁} : pick_lot_index-hifo_scan-preserved-goal {𝓁}
+pick_lot_index-hifo_scan-preserved known =
+    elim known.if-lhs-rhs.branch [
+      | inl better ↦
+          let rep = HifoMaxPrefix-replace (λ (l : Lot). l.total_cost) (λ (l : Lot). l.units) known.args.lots.now known.hifo_scan.best known.hifo_scan.i known.element-lots.value known.element-lots-2.value known.hifo_scan.invariant.2 (λ k x hx. grind (default_tactic, hx)) known.element-lots-2.is known.element-lots.is (grind default_tactic) in
+          grind (default_tactic, rep)
+      | inr keep ↦
+          let kp = HifoMaxPrefix-keep (λ (l : Lot). l.total_cost) (λ (l : Lot). l.units) known.args.lots.now known.hifo_scan.best known.hifo_scan.i known.element-lots.value known.element-lots-2.value known.hifo_scan.invariant.2 known.element-lots-2.is known.element-lots.is (grind default_tactic) in
+          grind (default_tactic, kp)
+    ]
+
+pub pick_lot_index-returns {𝓁} : pick_lot_index-returns-goal {𝓁}
+pick_lot_index-returns known idx hok =
+    elim known.match-method.branch [
+      | inl fifo ↦ grind default_tactic
+      | inr r1 ↦ elim r1 [
+          | inl lifo ↦ grind default_tactic
+          | inr r2 ↦ elim r2 [
+              | inl hifo ↦
+                  let hm = hifo_max_of_prefix (λ (l : Lot). l.total_cost) (λ (l : Lot). l.units) known.args.lots.now hifo.hifo_scan.best hifo.hifo_scan.i (grind default_tactic) hifo.hifo_scan.invariant.2 in
+                  ( grind default_tactic,
+                    λ hf. absurd (grind default_tactic),
+                    λ hl. absurd (grind default_tactic),
+                    λ _. grind (default_tactic, hm) )
+              | inr def_arm ↦
+                  elim def_arm.in_default.is [
+                    | inl avg ↦ grind default_tactic
+                    | inr str ↦ grind default_tactic
+                  ]
+            ]
+        ]
     ]

@@ -6,11 +6,15 @@
 pub mod Sums
 pub mod Rounding
 
-from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
-from RattleIntegers.Integer use negative_part, pos, positive_part, ℤ, ◌*ℤ◌
-from RattleIntegers.Proofs.Integer use eq_of_parts, negative_part-mul, positive_part-mul
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from RattleIntegers.Integer use magnitude, negative_part, pos, positive_part, ℤ, ◌*ℤ◌, ◌<ℤ◌
+from RattleIntegers.Proofs.Integer use eq_of_parts, integers, negative_part-mul, positive_part-mul
 from native.Nat use mul-div_cancel, pow-add
 from std.Path use ap, sym, ◌∙◌, ◌≡◌
+
+pow_pos : (b n : ℕ) → 0 < b → 0 < b ^ n
+pow_pos _ zero _ = omega
+pow_pos b (suc n) h = let ih = pow_pos b n h in grind only (ih, h)
 
 -- Exact rational value equivalence for two monetary amounts in the same currency base:
 -- amt1 / base^scale1 == amt2 / base^scale2  <==>  amt1 * base^scale2 == amt2 * base^scale1
@@ -76,3 +80,95 @@ trim_step_preserves_value base s0 sc amt0 amt q b_pos sc_pos q_mul veq =
     let both : (amt0 *ℤ pos (base ^ (sc - 1))) *ℤ pos base ≡ (q *ℤ pos (base ^ s0)) *ℤ pos base =
       lhs ∙ veq ∙ ap (λ a. a *ℤ pos (base ^ s0)) (sym q_mul) ∙ rhs_comm in
     mul_cancel_pos (amt0 *ℤ pos (base ^ (sc - 1))) (q *ℤ pos (base ^ s0)) base b_pos both
+
+-- Positive scaling preserves strict order on ℤ.
+mul_pos_lt : (x y : ℤ) (k : ℕ) → 0 < k → x <ℤ y → x *ℤ pos k <ℤ y *ℤ pos k
+mul_pos_lt x y k k_pos lt =
+    let a = positive_part x + negative_part y in
+    let b = positive_part y + negative_part x in
+    let ab_lt : a < b = omega only (lt, integers) in
+    let km : a * k < b * k = grind only (ab_lt, k_pos) in
+    record {
+      by_parts = omega only (
+        km,
+        positive_part-mul x (pos k), negative_part-mul x (pos k),
+        positive_part-mul y (pos k), negative_part-mul y (pos k),
+        integers)
+    }
+
+-- If `a` and `b` are scaled to a common scale `sc >= s1, s2` and their normalized amounts are equal,
+-- then they satisfy exact rational `ValueEq`.
+pub value_eq_of_common_scale : (base s1 s2 sc : ℕ) (a b a' b' : ℤ)
+    → 0 < base
+    → ValueEq base a s1 a' sc
+    → ValueEq base b s2 b' sc
+    → a' ≡ b'
+    → ValueEq base a s1 b s2
+value_eq_of_common_scale base s1 s2 sc a b a' b' b_pos va vb eq =
+    let p_sc_pos : 0 < base ^ sc = pow_pos base sc b_pos in
+    let comm1 : base ^ s2 * base ^ sc ≡ base ^ sc * base ^ s2 = grind in
+    let comm2 : base ^ s1 * base ^ sc ≡ base ^ sc * base ^ s1 = grind in
+    let l1 : (a *ℤ pos (base ^ s2)) *ℤ pos (base ^ sc) ≡ (a' *ℤ pos (base ^ s1)) *ℤ pos (base ^ s2) =
+      *ℤ_assoc_nat a (base ^ s2) (base ^ sc)
+        ∙ ap (λ k. a *ℤ pos k) comm1
+        ∙ sym (*ℤ_assoc_nat a (base ^ sc) (base ^ s2))
+        ∙ ap (λ z. z *ℤ pos (base ^ s2)) va in
+    let r1 : (b *ℤ pos (base ^ s1)) *ℤ pos (base ^ sc) ≡ (b' *ℤ pos (base ^ s2)) *ℤ pos (base ^ s1) =
+      *ℤ_assoc_nat b (base ^ s1) (base ^ sc)
+        ∙ ap (λ k. b *ℤ pos k) comm2
+        ∙ sym (*ℤ_assoc_nat b (base ^ sc) (base ^ s1))
+        ∙ ap (λ z. z *ℤ pos (base ^ s1)) vb in
+    let comm12 : base ^ s1 * base ^ s2 ≡ base ^ s2 * base ^ s1 = grind in
+    let mid : (a' *ℤ pos (base ^ s1)) *ℤ pos (base ^ s2) ≡ (b' *ℤ pos (base ^ s2)) *ℤ pos (base ^ s1) =
+      ap (λ z. (z *ℤ pos (base ^ s1)) *ℤ pos (base ^ s2)) eq
+        ∙ *ℤ_assoc_nat b' (base ^ s1) (base ^ s2)
+        ∙ ap (λ k. b' *ℤ pos k) comm12
+        ∙ sym (*ℤ_assoc_nat b' (base ^ s2) (base ^ s1)) in
+    mul_cancel_pos (a *ℤ pos (base ^ s2)) (b *ℤ pos (base ^ s1)) (base ^ sc) p_sc_pos (l1 ∙ mid ∙ sym r1)
+
+-- If `a` and `b` are scaled to a common scale `sc` and `a' < b'`, then `a * base^s2 < b * base^s1`.
+mul_pos_lt_cancel : (x y : ℤ) (k : ℕ) → 0 < k → x *ℤ pos k <ℤ y *ℤ pos k → x <ℤ y
+mul_pos_lt_cancel x y k k_pos lt =
+    let a = positive_part x + negative_part y in
+    let b = positive_part y + negative_part x in
+    let km : a * k < b * k = omega only (
+      lt,
+      positive_part-mul x (pos k), negative_part-mul x (pos k),
+      positive_part-mul y (pos k), negative_part-mul y (pos k),
+      integers) in
+    let ab : a < b = grind only (km, k_pos) in
+    record { by_parts = ab }
+
+pub lt_of_common_scale : (base s1 s2 sc : ℕ) (a b a' b' : ℤ)
+    → 0 < base
+    → ValueEq base a s1 a' sc
+    → ValueEq base b s2 b' sc
+    → a' <ℤ b'
+    → a *ℤ pos (base ^ s2) <ℤ b *ℤ pos (base ^ s1)
+lt_of_common_scale base s1 s2 sc a b a' b' b_pos va vb lt =
+    let p_sc_pos : 0 < base ^ sc = pow_pos base sc b_pos in
+    let p_s12_pos : 0 < base ^ s1 * base ^ s2 =
+      let p1 = pow_pos base s1 b_pos in
+      let p2 = pow_pos base s2 b_pos in
+      grind only (p1, p2) in
+    let comm1 : base ^ s2 * base ^ sc ≡ base ^ sc * base ^ s2 = grind in
+    let comm2 : base ^ s1 * base ^ sc ≡ base ^ sc * base ^ s1 = grind in
+    let comm12 : base ^ s1 * base ^ s2 ≡ base ^ s2 * base ^ s1 = grind in
+    let l1 : (a *ℤ pos (base ^ s2)) *ℤ pos (base ^ sc) ≡ a' *ℤ pos (base ^ s1 * base ^ s2) =
+      *ℤ_assoc_nat a (base ^ s2) (base ^ sc)
+        ∙ ap (λ k. a *ℤ pos k) comm1
+        ∙ sym (*ℤ_assoc_nat a (base ^ sc) (base ^ s2))
+        ∙ ap (λ z. z *ℤ pos (base ^ s2)) va
+        ∙ *ℤ_assoc_nat a' (base ^ s1) (base ^ s2) in
+    let r1 : (b *ℤ pos (base ^ s1)) *ℤ pos (base ^ sc) ≡ b' *ℤ pos (base ^ s1 * base ^ s2) =
+      *ℤ_assoc_nat b (base ^ s1) (base ^ sc)
+        ∙ ap (λ k. b *ℤ pos k) comm2
+        ∙ sym (*ℤ_assoc_nat b (base ^ sc) (base ^ s1))
+        ∙ ap (λ z. z *ℤ pos (base ^ s1)) vb
+        ∙ *ℤ_assoc_nat b' (base ^ s2) (base ^ s1)
+        ∙ ap (λ k. b' *ℤ pos k) (sym comm12) in
+    let scaled_lt : a' *ℤ pos (base ^ s1 * base ^ s2) <ℤ b' *ℤ pos (base ^ s1 * base ^ s2) =
+      mul_pos_lt a' b' (base ^ s1 * base ^ s2) p_s12_pos lt in
+    let both_lt : (a *ℤ pos (base ^ s2)) *ℤ pos (base ^ sc) <ℤ (b *ℤ pos (base ^ s1)) *ℤ pos (base ^ sc) =
+      grind only (l1, r1, scaled_lt) in
+    mul_pos_lt_cancel (a *ℤ pos (base ^ s2)) (b *ℤ pos (base ^ s1)) (base ^ sc) p_sc_pos both_lt

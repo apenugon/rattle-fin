@@ -5,7 +5,8 @@ from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 
 from Rattle.fin_allocate.specs use
-    AllBaseShares, AllInQuota, AllInQuotaEven, AllNonNegUpto, TailIsBase
+    AllBaseShares, AllInQuota, AllInQuotaEven, AllNonNegUpto, AllRemainders,
+    HamiltonInner, HamiltonOuter, TailIsBase
 from Rattle.fin_allocate.crate.given use
     allocate_first-given, apportion-given, distribute_even-given, sum_slice-given
 from Rattle.fin_money.specs.Sums use sum_z
@@ -31,7 +32,9 @@ apportion = record {
       × (length now.order ≡ now.j)
       × (sum_z now.shares ≡ now.distributed)
       × AllInQuota now.amount now.weights.now (magnitude now.total_w) now.shares
-      × AllBaseShares now.amount now.weights.now (magnitude now.total_w) now.base_shares;
+      × AllBaseShares now.amount now.weights.now (magnitude now.total_w) now.base_shares
+      × AllBaseShares now.amount now.weights.now (magnitude now.total_w) now.shares
+      × AllRemainders now.amount now.weights.now (magnitude now.total_w) now.remainders;
   base-measure = λ now. now.n - now.j;
   sort_outer = λ now. (now.a ≤ now.n) × (length now.order ≡ now.n);
   sort_outer-measure = λ now. now.n - now.a;
@@ -42,6 +45,12 @@ apportion = record {
       × (sum_z now.shares ≡ now.distributed +ℤ pos now.k)
       × AllInQuota now.amount now.weights.now (magnitude now.total_w) now.shares;
   distribute-measure = λ now. now.rem_count - now.k;
+  ham_outer = λ now. (now.hi ≤ now.n)
+      × HamiltonOuter now.amount now.weights.now (magnitude now.total_w) now.shares now.hi;
+  ham_outer-measure = λ now. now.n - now.hi;
+  ham_inner = λ now. (now.hj ≤ now.n)
+      × HamiltonInner now.amount now.weights.now (magnitude now.total_w) now.shares now.hi now.hj;
+  ham_inner-measure = λ now. now.n - now.hj;
 }
 
 abbrev pub allocate_first {𝓁} : allocate_first-given {𝓁, _}

@@ -7,10 +7,12 @@ mod proofs ⦃this_target : ThisTarget⦄ where
 from Rattle.core.specs.Lemmas.Auto use auto
 from Rattle.core.specs.Lemmas.Numbers.Integers.Signed use div_euclid_is, rem_euclid_is
 from Rattle.fin_money.specs use
-    mul_one_right, pow_self_sub, trim_step_preserves_value, upscale_preserves_value
+    lt_of_common_scale, mul_one_right, pow_self_sub, trim_step_preserves_value,
+    upscale_preserves_value, value_eq_of_common_scale
 from RattleIntegers.Proofs.Integer use integers
 
 pub ruleset default_tactic = (
     auto, integers, div_euclid_is, rem_euclid_is,
     mul_one_right, pow_self_sub, upscale_preserves_value, trim_step_preserves_value,
+    value_eq_of_common_scale, lt_of_common_scale,
 )

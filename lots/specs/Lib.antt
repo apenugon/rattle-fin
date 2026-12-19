@@ -4,14 +4,15 @@
 -- Mathematical specifications and proved conservation theorems for investment lot / cost-basis books
 -- (FIFO, LIFO, HIFO, STRICT, AVERAGE, and stock splits).
 
-from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌<◌, ◌≤◌
 from Rattle.fin_money.specs.Sums use +ℤ-zero, +ℤ_assoc, add-sub-cancel, zero-+ℤ
-from RattleIntegers.Integer use pos, ℤ, ◌+ℤ◌, ◌-ℤ◌, ◌<ℤ◌
-from RattleIntegers.Proofs.Integer use eq_of_parts, integers
+from RattleIntegers.Integer use negative_part, pos, positive_part, ℤ, ◌*ℤ◌, ◌+ℤ◌, ◌-ℤ◌, ◌<ℤ◌, ◌≤ℤ◌
+from RattleIntegers.Proofs.Integer use eq_of_parts, integers, negative_part-mul, positive_part-mul
 from native.Bool use ltb
-from native.List use get_elem?, length, set, take
+from native.List use elements, get_elem?, length, set, take
 from std.Bool use Bool, cond
 from std.List use List, [], map, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
 from std.Option use some
 from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
 
@@ -115,6 +116,138 @@ pub partial_head_conserves : (u c u_s c_s : ℤ) (rest : List LotVal)
 partial_head_conserves u c u_s c_s rest =
     ( eq_of_parts _ _ (omega only (+ℤ_assoc (u -ℤ u_s) (total_units rest) u_s, integers, add-sub-cancel u u_s)),
       eq_of_parts _ _ (omega only (+ℤ_assoc (c -ℤ c_s) (total_cost rest) c_s, integers, add-sub-cancel c c_s)) )
+
+-- Exact transitivity of per-unit cost order `c1/u1 <= c2/u2 <= c3/u3` for positive unit counts:
+-- c1 * u2 <= c2 * u1  /\  c2 * u3 <= c3 * u2  ==>  c1 * u3 <= c3 * u1
+*ℤ_assoc_nat : (a : ℤ) (m n : ℕ) → (a *ℤ pos m) *ℤ pos n ≡ a *ℤ pos (m * n)
+*ℤ_assoc_nat a m n = eq_of_parts _ _ (simp (positive_part-mul, negative_part-mul) omega)
+
+mul_pos_le : (x y : ℤ) (k : ℕ) → x ≤ℤ y → x *ℤ pos k ≤ℤ y *ℤ pos k
+mul_pos_le x y k le =
+    let a = positive_part x + negative_part y in
+    let b = positive_part y + negative_part x in
+    let ab : a ≤ b = omega only (le, integers) in
+    let km : a * k ≤ b * k = grind only (ab) in
+    record {
+      by_parts = omega only (
+        km,
+        positive_part-mul x (pos k), negative_part-mul x (pos k),
+        positive_part-mul y (pos k), negative_part-mul y (pos k),
+        integers)
+    }
+
+mul_pos_le_cancel : (x y : ℤ) (k : ℕ) → 0 < k → x *ℤ pos k ≤ℤ y *ℤ pos k → x ≤ℤ y
+mul_pos_le_cancel x y k k_pos le =
+    let a = positive_part x + negative_part y in
+    let b = positive_part y + negative_part x in
+    let km : a * k ≤ b * k = omega only (
+      le,
+      positive_part-mul x (pos k), negative_part-mul x (pos k),
+      positive_part-mul y (pos k), negative_part-mul y (pos k),
+      integers) in
+    let ab : a ≤ b = grind only (km, k_pos) in
+    record { by_parts = ab }
+
+pub unit_cost_trans : (c1 u1 c2 u2 c3 u3 : ℤ)
+    → pos 0 <ℤ u1 → pos 0 <ℤ u2 → pos 0 <ℤ u3
+    → c1 *ℤ u2 ≤ℤ c2 *ℤ u1
+    → c2 *ℤ u3 ≤ℤ c3 *ℤ u2
+    → c1 *ℤ u3 ≤ℤ c3 *ℤ u1
+unit_cost_trans c1 u1 c2 u2 c3 u3 p1 p2 p3 h12 h23 =
+    let n1 = positive_part u1 in
+    let n2 = positive_part u2 in
+    let n3 = positive_part u3 in
+    let e1 : u1 ≡ pos n1 = eq_of_parts u1 (pos n1) (omega only (p1, integers)) in
+    let e2 : u2 ≡ pos n2 = eq_of_parts u2 (pos n2) (omega only (p2, integers)) in
+    let e3 : u3 ≡ pos n3 = eq_of_parts u3 (pos n3) (omega only (p3, integers)) in
+    let n2_pos : 0 < n2 = omega only (p2, integers) in
+    let h12' : c1 *ℤ pos n2 ≤ℤ c2 *ℤ pos n1 = grind only (h12, e1, e2) in
+    let h23' : c2 *ℤ pos n3 ≤ℤ c3 *ℤ pos n2 = grind only (h23, e2, e3) in
+    let s1 : (c1 *ℤ pos n2) *ℤ pos n3 ≤ℤ (c2 *ℤ pos n1) *ℤ pos n3 = mul_pos_le _ _ n3 h12' in
+    let s2 : (c2 *ℤ pos n3) *ℤ pos n1 ≤ℤ (c3 *ℤ pos n2) *ℤ pos n1 = mul_pos_le _ _ n1 h23' in
+    let m23 : n2 * n3 ≡ n3 * n2 = grind in
+    let m13 : n1 * n3 ≡ n3 * n1 = grind in
+    let m21 : n2 * n1 ≡ n1 * n2 = grind in
+    let c1_eq : (c1 *ℤ pos n2) *ℤ pos n3 ≡ (c1 *ℤ pos n3) *ℤ pos n2 =
+      *ℤ_assoc_nat c1 n2 n3 ∙ ap (λ k. c1 *ℤ pos k) m23 ∙ sym (*ℤ_assoc_nat c1 n3 n2) in
+    let c2_eq : (c2 *ℤ pos n1) *ℤ pos n3 ≡ (c2 *ℤ pos n3) *ℤ pos n1 =
+      *ℤ_assoc_nat c2 n1 n3 ∙ ap (λ k. c2 *ℤ pos k) m13 ∙ sym (*ℤ_assoc_nat c2 n3 n1) in
+    let c3_eq : (c3 *ℤ pos n2) *ℤ pos n1 ≡ (c3 *ℤ pos n1) *ℤ pos n2 =
+      *ℤ_assoc_nat c3 n2 n1 ∙ ap (λ k. c3 *ℤ pos k) m21 ∙ sym (*ℤ_assoc_nat c3 n1 n2) in
+    let chain : (c1 *ℤ pos n3) *ℤ pos n2 ≤ℤ (c3 *ℤ pos n1) *ℤ pos n2 =
+      omega only (s1, s2, c1_eq, c2_eq, c3_eq, integers) in
+    let res : c1 *ℤ pos n3 ≤ℤ c3 *ℤ pos n1 = mul_pos_le_cancel _ _ n2 n2_pos chain in
+    grind only (res, e1, e3)
+
+-- HIFO dominance over prefix [0..bound): `best_idx` has highest exact unit cost among all `k < bound`.
+abbrev pub HifoMaxPrefix : {A : Type 0} → (A → ℤ) → (A → ℤ) → List A → ℕ → ℕ → Type 0
+HifoMaxPrefix {A = A} gc gu lots best_idx bound =
+    (k : ℕ) (l best : A) → k < bound →
+    get_elem? lots best_idx ≡ some best →
+    get_elem? lots k ≡ some l →
+    gc l *ℤ gu best ≤ℤ gc best *ℤ gu l
+
+-- Full HIFO dominance over all elements of `lots`.
+abbrev pub IsHifoMax : {A : Type 0} → (A → ℤ) → (A → ℤ) → List A → ℕ → Type 0
+IsHifoMax {A = A} gc gu lots best_idx =
+    (k : ℕ) (l best : A) →
+    get_elem? lots best_idx ≡ some best →
+    get_elem? lots k ≡ some l →
+    gc l *ℤ gu best ≤ℤ gc best *ℤ gu l
+
+pub HifoMaxPrefix-one : {A : Type 0} (gc gu : A → ℤ) (lots : List A)
+    → HifoMaxPrefix gc gu lots 0 1
+HifoMaxPrefix-one gc gu lots k l best klt hbest hl =
+    let k0 : k ≡ 0 = omega only (klt) in
+    let eq : l ≡ best = grind only (k0, hbest, hl) in
+    grind only (eq, integers)
+
+pub HifoMaxPrefix-keep : {A : Type 0} (gc gu : A → ℤ) (lots : List A) (best_idx i : ℕ) (li best0 : A)
+    → HifoMaxPrefix gc gu lots best_idx i
+    → get_elem? lots best_idx ≡ some best0
+    → get_elem? lots i ≡ some li
+    → gc li *ℤ gu best0 ≤ℤ gc best0 *ℤ gu li
+    → HifoMaxPrefix gc gu lots best_idx (i + 1)
+HifoMaxPrefix-keep gc gu lots best_idx i li best0 hprev hb0 hli hle k l best klt hb hl =
+    let cases : (k < i) ⊎ (k ≡ i) = omega only (klt) in
+    elim cases [
+      | inl prev ↦ hprev k l best prev hb hl
+      | inr eq ↦
+          let leq : l ≡ li = grind only (eq, hl, hli) in
+          let beq : best ≡ best0 = grind only (hb, hb0) in
+          grind only (hle, leq, beq)
+    ]
+
+pub HifoMaxPrefix-replace : {A : Type 0} (gc gu : A → ℤ) (lots : List A) (best_idx i : ℕ) (li best0 : A)
+    → HifoMaxPrefix gc gu lots best_idx i
+    → ((k : ℕ) (x : A) → get_elem? lots k ≡ some x → pos 0 <ℤ gu x)
+    → get_elem? lots best_idx ≡ some best0
+    → get_elem? lots i ≡ some li
+    → gc best0 *ℤ gu li ≤ℤ gc li *ℤ gu best0
+    → HifoMaxPrefix gc gu lots i (i + 1)
+HifoMaxPrefix-replace gc gu lots best_idx i li best0 hprev hall_pos hb0 hli hge k l best klt hb hl =
+    let cases : (k < i) ⊎ (k ≡ i) = omega only (klt) in
+    elim cases [
+      | inl prev ↦
+          let h_l_b0 = hprev k l best0 prev hb0 hl in
+          let pu_l = hall_pos k l hl in
+          let pu_b0 = hall_pos best_idx best0 hb0 in
+          let pu_li = hall_pos i li hli in
+          let tr = unit_cost_trans (gc l) (gu l) (gc best0) (gu best0) (gc li) (gu li) pu_l pu_b0 pu_li h_l_b0 hge in
+          let beq : best ≡ li = grind only (hb, hli) in
+          grind only (tr, beq)
+      | inr eq ↦
+          let leq : l ≡ best = grind only (eq, hl, hb) in
+          grind only (leq, integers)
+    ]
+
+pub hifo_max_of_prefix : {A : Type 0} (gc gu : A → ℤ) (lots : List A) (best_idx n : ℕ)
+    → n ≡ length lots
+    → HifoMaxPrefix gc gu lots best_idx n
+    → IsHifoMax gc gu lots best_idx
+hifo_max_of_prefix _ _ lots _ n neq hpref k l best hb hl =
+    let lt_l : k < length lots = grind only (hl, elements) in
+    hpref k l best (omega only (lt_l, neq)) hb hl
 
 -- THEOREM 3 (Stock Split / Reverse Split Cost-Basis Invariance):
 pub split_preserves_cost_basis : (f : ℤ → ℤ) (lots : List LotVal)

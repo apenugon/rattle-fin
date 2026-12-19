@@ -10,6 +10,7 @@
 
 use core::cmp::Ordering;
 
+ghost { from Rattle.core.specs.Traits.Cmp use Ordering, Less, Equal, Greater };
 ghost { use Rattle.fin_money.specs.Rounding as R };
 ghost { from Rattle.fin_money.specs use ValueEq };
 ghost { from Rattle.fin_money.types use Money, Down, Up, TowardsZero, AwayFromZero, HalfUp, HalfDown, HalfEven, HalfOdd, HalfTowardsZero, HalfAwayFromZero };
@@ -298,6 +299,12 @@ impl Money {
             × (self.now.scale ≤ new_scale →
                 (m.amount ≡ self.now.amount *ℤ pos (self.now.currency.base ^ (new_scale - self.now.scale)))
                 × ValueEq self.now.currency.base self.now.amount self.now.scale m.amount m.scale)
+            × (new_scale < self.now.scale →
+                m.amount ≡ R.round_div (elim mode [
+                    Down ↦ R.Down | Up ↦ R.Up | TowardsZero ↦ R.TowardsZero | AwayFromZero ↦ R.AwayFromZero
+                  | HalfUp ↦ R.HalfUp | HalfDown ↦ R.HalfDown | HalfEven ↦ R.HalfEven | HalfOdd ↦ R.HalfOdd
+                  | HalfTowardsZero ↦ R.HalfTowardsZero | HalfAwayFromZero ↦ R.HalfAwayFromZero
+                ]) self.now.amount (self.now.currency.base ^ (self.now.scale - new_scale)))
         }
     {
         if new_scale > 18 {
@@ -440,7 +447,21 @@ impl Money {
         factor: i128,
         factor_scale: u8,
         mode: RoundingMode,
-    ) -> Result<Money, FinError> {
+    ) -> Result<Money, FinError>
+        ensures {
+            (m : Money) → result ≡ Ok m →
+            (m.currency ≡ self.currency)
+            × (self.scale + factor_scale ≤ 18 →
+                (m.scale ≡ self.scale + factor_scale) × (m.amount ≡ self.amount *ℤ factor))
+            × (18 < self.scale + factor_scale →
+                (m.scale ≡ 18)
+                × (m.amount ≡ R.round_div (elim mode [
+                    Down ↦ R.Down | Up ↦ R.Up | TowardsZero ↦ R.TowardsZero | AwayFromZero ↦ R.AwayFromZero
+                  | HalfUp ↦ R.HalfUp | HalfDown ↦ R.HalfDown | HalfEven ↦ R.HalfEven | HalfOdd ↦ R.HalfOdd
+                  | HalfTowardsZero ↦ R.HalfTowardsZero | HalfAwayFromZero ↦ R.HalfAwayFromZero
+                ]) (self.amount *ℤ factor) (self.currency.base ^ (self.scale + factor_scale - 18))))
+        }
+    {
         if factor_scale > 18 {
             return Err(FinError::InvalidScale);
         }
@@ -466,7 +487,17 @@ impl Money {
 
     /// Exact cross-scale comparison for same-currency monetary values.
     #[total]
-    pub fn compare(self, other: Money) -> Result<Ordering, FinError> {
+    pub fn compare(self, other: Money) -> Result<Ordering, FinError>
+        ensures {
+            (o : Ordering) → result ≡ Ok o →
+            (self.currency.code ≡ other.currency.code)
+            × (self.currency.base ≡ other.currency.base)
+            × (self.currency.exponent ≡ other.currency.exponent)
+            × (o ≡ Equal → ValueEq self.currency.base self.amount self.scale other.amount other.scale)
+            × (o ≡ Less → self.amount *ℤ pos (self.currency.base ^ other.scale) <ℤ other.amount *ℤ pos (self.currency.base ^ self.scale))
+            × (o ≡ Greater → other.amount *ℤ pos (self.currency.base ^ self.scale) <ℤ self.amount *ℤ pos (self.currency.base ^ other.scale))
+        }
+    {
         let (a, b) = match Money::normalize_pair(self, other) {
             Ok(p) => p,
             Err(e) => return Err(e),
@@ -516,7 +547,21 @@ impl Money {
         rate_num: i128,
         rate_scale: u8,
         mode: RoundingMode,
-    ) -> Result<Money, FinError> {
+    ) -> Result<Money, FinError>
+        ensures {
+            (m : Money) → result ≡ Ok m →
+            (m.currency ≡ target)
+            × (self.scale + rate_scale ≤ 18 →
+                ValueEq target.base (self.amount *ℤ rate_num) (self.scale + rate_scale) m.amount m.scale)
+            × (18 < self.scale + rate_scale →
+                (m.scale ≡ 18)
+                × (m.amount ≡ R.round_div (elim mode [
+                    Down ↦ R.Down | Up ↦ R.Up | TowardsZero ↦ R.TowardsZero | AwayFromZero ↦ R.AwayFromZero
+                  | HalfUp ↦ R.HalfUp | HalfDown ↦ R.HalfDown | HalfEven ↦ R.HalfEven | HalfOdd ↦ R.HalfOdd
+                  | HalfTowardsZero ↦ R.HalfTowardsZero | HalfAwayFromZero ↦ R.HalfAwayFromZero
+                ]) (self.amount *ℤ rate_num) (target.base ^ (self.scale + rate_scale - 18))))
+        }
+    {
         if rate_scale > 18 || rate_num < 0 {
             return Err(FinError::InvalidScale);
         }

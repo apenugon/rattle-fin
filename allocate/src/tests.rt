@@ -1,0 +1,248 @@
+// Copyright 2026 rattle-fin contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! Plain-Rattle unit tests for the `fin_allocate` crate.
+//!
+//! Test fns are marked `#[test]` (no `#[total]`); a test passes if it returns,
+//! and a failed `assert!` aborts.
+
+use super::*;
+
+fn expect_ok<T>(r: Result<T, FinError>) -> T {
+    match r {
+        Ok(v) => v,
+        Err(_) => core::panicking::abort("expected Ok"),
+    }
+}
+
+fn expect_err<T: Drop>(r: Result<T, FinError>) -> FinError {
+    match r {
+        Err(e) => e,
+        Ok(_) => core::panicking::abort("expected Err"),
+    }
+}
+
+#[test]
+fn apportion_hamilton_optimal() {
+    // W = 13, q_a = 1000 / 13 = 76, r_a = 1000 % 13 = 12.
+    // share0 = 76 * 10 + (12 * 10) / 13 = 769, rem (120 % 13) = 3.
+    // share1 = 76 * 3 + (12 * 3) / 13 = 230, rem (36 % 13) = 10.
+    // distributed = 999, remaining = 1 -> top remainder idx1 -> +1.
+    let shares = expect_ok(apportion(1000, &[10i128, 3], 0));
+    assert!(shares == vec![769i128, 231]);
+    assert!(shares.len() == 2);
+    assert!(expect_ok(sum_slice(&shares)) == 1000i128);
+}
+
+#[test]
+fn allocate_first_dinero_compat() {
+    // Base split is [769, 230], remaining 1 -> Dinero-compat gives the
+    // extra penny to the first non-zero-weight entry (idx0).
+    let shares = expect_ok(allocate_first(1000, &[10i128, 3]));
+    assert!(shares == vec![770i128, 230]);
+    assert!(shares.len() == 2);
+    assert!(expect_ok(sum_slice(&shares)) == 1000i128);
+}
+
+#[test]
+fn apportion_negative_amounts() {
+    // Negative amounts: exact conservation, each share within 1 of its quota.
+    let amount = -100i128;
+    let shares = expect_ok(apportion(amount, &[10i128, 3], 0));
+    assert!(shares.len() == 2);
+    assert!(expect_ok(sum_slice(&shares)) == amount);
+    // Quotas: -100 * 10 / 13 = -76.923..., -100 * 3 / 13 = -23.076...
+    assert!(shares[0] == -76i128 || shares[0] == -77i128);
+    assert!(shares[1] == -23i128 || shares[1] == -24i128);
+
+    let shares2 = expect_ok(apportion(-1i128, &[1i128, 1], 0));
+    assert!(shares2.len() == 2);
+    assert!(expect_ok(sum_slice(&shares2)) == -1i128);
+    assert!(shares2[0] == 0i128 || shares2[0] == -1i128);
+    assert!(shares2[1] == 0i128 || shares2[1] == -1i128);
+}
+
+#[test]
+fn allocate_first_negative() {
+    let shares = expect_ok(allocate_first(-100i128, &[10i128, 3]));
+    assert!(shares.len() == 2);
+    assert!(expect_ok(sum_slice(&shares)) == -100i128);
+}
+
+#[test]
+fn zero_amount() {
+    assert!(expect_ok(apportion(0i128, &[10i128, 3], 0)) == vec![0i128, 0]);
+    assert!(expect_ok(sum_slice(&expect_ok(apportion(0i128, &[10i128, 3], 0)))) == 0i128);
+
+    assert!(expect_ok(allocate_first(0i128, &[10i128, 3])) == vec![0i128, 0]);
+    assert!(expect_ok(sum_slice(&expect_ok(allocate_first(0i128, &[10i128, 3])))) == 0i128);
+
+    assert!(expect_ok(distribute_even(0i128, 3)) == vec![0i128, 0, 0]);
+    assert!(expect_ok(sum_slice(&expect_ok(distribute_even(0i128, 3)))) == 0i128);
+}
+
+#[test]
+fn zero_weight_entries() {
+    // Zero weight gets 0; the remainder pennies go to positive-weight entries.
+    let shares = expect_ok(apportion(100i128, &[0i128, 1, 1], 0));
+    assert!(shares == vec![0i128, 50, 50]);
+    assert!(expect_ok(sum_slice(&shares)) == 100i128);
+
+    let shares2 = expect_ok(allocate_first(100i128, &[0i128, 1, 1]));
+    assert!(shares2 == vec![0i128, 50, 50]);
+    assert!(expect_ok(sum_slice(&shares2)) == 100i128);
+}
+
+#[test]
+fn fair_rotation_offsets() {
+    // Offsets 0, 1, 2 all conserve the total; with remainders 3 vs 10 the
+    // largest-remainder winner is unambiguous, so the split is stable.
+    let s0 = expect_ok(apportion(1000i128, &[10i128, 3], 0));
+    let s1 = expect_ok(apportion(1000i128, &[10i128, 3], 1));
+    let s2 = expect_ok(apportion(1000i128, &[10i128, 3], 2));
+    assert!(s0.len() == 2 && s1.len() == 2 && s2.len() == 2);
+    assert!(expect_ok(sum_slice(&s0)) == 1000i128);
+    assert!(expect_ok(sum_slice(&s1)) == 1000i128);
+    assert!(expect_ok(sum_slice(&s2)) == 1000i128);
+    assert!(s0 == vec![769i128, 231]);
+    assert!(s1 == vec![769i128, 231]);
+    assert!(s2 == vec![769i128, 231]);
+
+    // Where rotation matters: 3 equal weights, amount 10 leaves r_a = 1,
+    // so all remainders tie and the offset rotates who gets the extra penny.
+    for offset in 0..3usize {
+        let shares = expect_ok(apportion(10i128, &[1i128, 1, 1], offset));
+        assert!(shares.len() == 3);
+        assert!(expect_ok(sum_slice(&shares)) == 10i128);
+        // Max spread <= 1 minor unit: min is q_a = 3, max is q_a + 1 = 4.
+        let mut min_share = shares[0];
+        let mut max_share = shares[0];
+        let mut i: usize = 1;
+        'scan: while i < shares.len() {
+            if shares[i] < min_share {
+                min_share = shares[i];
+            }
+            if shares[i] > max_share {
+                max_share = shares[i];
+            }
+            i += 1;
+        }
+        assert!(min_share == 3i128);
+        assert!(max_share == 4i128);
+    }
+}
+
+#[test]
+fn apportion_scaled_big_number() {
+    // 100_000_000_001 cents across ratios 333333/666667 (common scale 1e6).
+    // Total weight 1_000_000 divides evenly into the ratio; every unit conserved.
+    let ratios = [
+        ScaledWeight {
+            amount: 333_333i128,
+            scale: 6u8,
+        },
+        ScaledWeight {
+            amount: 666_667i128,
+            scale: 6u8,
+        },
+    ];
+    let amount = 100_000_000_001i128;
+    let shares = expect_ok(apportion_scaled(amount, ratios.as_slice(), 10u8, 0));
+    assert!(shares.len() == 2);
+    // Conservation-every-unit check: the sum is exactly the input amount.
+    assert!(expect_ok(sum_slice(&shares)) == amount);
+    // Shares track the 333333 : 666667 ratio.
+    assert!(shares[0] == 33_333_300_000i128 || shares[0] == 33_333_300_001i128);
+    assert!(shares[1] == 66_666_700_000i128 || shares[1] == 66_666_700_001i128);
+}
+
+#[test]
+fn distribute_even_positive() {
+    let shares = expect_ok(distribute_even(100i128, 3));
+    assert!(shares.len() == 3);
+    assert!(expect_ok(sum_slice(&shares)) == 100i128);
+    // 100 / 3 = 33 rem 1 -> first entry gets the extra penny: [34, 33, 33].
+    assert!(shares == vec![34i128, 33, 33]);
+    let mut min_share = shares[0];
+    let mut max_share = shares[0];
+    let mut i: usize = 1;
+    'scan: while i < shares.len() {
+        if shares[i] < min_share {
+            min_share = shares[i];
+        }
+        if shares[i] > max_share {
+            max_share = shares[i];
+        }
+        i += 1;
+    }
+    assert!(min_share == 33i128);
+    assert!(max_share == 34i128);
+}
+
+#[test]
+fn distribute_even_negative() {
+    let shares = expect_ok(distribute_even(-100i128, 3));
+    assert!(shares.len() == 3);
+    assert!(expect_ok(sum_slice(&shares)) == -100i128);
+}
+
+#[test]
+fn distribute_even_count_zero() {
+    let err = expect_err(distribute_even(100i128, 0));
+    assert!(err == FinError::InvalidRatios);
+}
+
+#[test]
+fn invalid_ratios_empty() {
+    let err = expect_err(apportion(100i128, &[], 0));
+    assert!(err == FinError::InvalidRatios);
+
+    let err2 = expect_err(allocate_first(100i128, &[]));
+    assert!(err2 == FinError::InvalidRatios);
+
+    let err3 = expect_err(normalize_scaled_weights(&[], 10u8));
+    assert!(err3 == FinError::InvalidRatios);
+}
+
+#[test]
+fn invalid_ratios_negative() {
+    let err = expect_err(apportion(100i128, &[1i128, -1], 0));
+    assert!(err == FinError::InvalidRatios);
+
+    let err2 = expect_err(allocate_first(100i128, &[-1i128, 1]));
+    assert!(err2 == FinError::InvalidRatios);
+}
+
+#[test]
+fn invalid_ratios_all_zero() {
+    let err = expect_err(apportion(100i128, &[0i128, 0], 0));
+    assert!(err == FinError::InvalidRatios);
+
+    let err2 = expect_err(allocate_first(100i128, &[0i128, 0]));
+    assert!(err2 == FinError::InvalidRatios);
+}
+
+#[test]
+fn normalize_scaled_weights_ok() {
+    // base 10, max_scale 1: (1 / 10^0) * 10^1 = 10, (10 / 10^1) stays 10.
+    let ratios = [
+        ScaledWeight {
+            amount: 1i128,
+            scale: 0u8,
+        },
+        ScaledWeight {
+            amount: 10i128,
+            scale: 1u8,
+        },
+    ];
+    let weights = expect_ok(normalize_scaled_weights(ratios.as_slice(), 10u8));
+    assert!(weights == vec![10i128, 10]);
+
+    // Negative amount is rejected.
+    let ratios2 = [ScaledWeight {
+        amount: -1i128,
+        scale: 0u8,
+    }];
+    let err = expect_err(normalize_scaled_weights(ratios2.as_slice(), 10u8));
+    assert!(err == FinError::InvalidRatios);
+}

@@ -1,0 +1,21 @@
+load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
+
+package(default_visibility = ["//visibility:public"])
+
+rattle_library(
+    name = "rattle_fin",
+    deps = [
+        "@rattle//library/std",
+        "//money:fin_money",
+        "//allocate:fin_allocate",
+        "//ledger:fin_ledger",
+        "//lots:fin_lots",
+        "//settlement:fin_settlement",
+    ],
+)
+
+rattle_test(
+    name = "rattle_fin_test",
+    size = "small",
+    crate = ":rattle_fin",
+)

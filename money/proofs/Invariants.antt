@@ -1,0 +1,37 @@
+-- Copyright 2026 rattle-fin contributors
+-- SPDX-License-Identifier: Apache-2.0
+
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Rattle.fin_money.crate.given use
+    format_decimal-given, impl-Money-trim_scale-given, pow_i128-given
+from RattleGenerated.Prelude use length, pos, ℕ, ℤ, ⊤, ◌+◌, ◌-◌, ◌<ℤ◌, ◌^◌, ◌≡◌, ◌≤◌
+
+abbrev pub pow_i128 {𝓁} : pow_i128-given {𝓁, _}
+pow_i128 = record {
+  pow = λ now. (now.i ≤ now.exp) × (pos 0 <ℤ now.acc) × (now.acc ≡ pos (now.base ^ now.i));
+  pow-measure = λ now. now.exp - now.i;
+}
+
+abbrev pub impl-Money-trim_scale {𝓁} : impl-Money-trim_scale-given {𝓁, _}
+impl-Money-trim_scale = record {
+  trim = λ now. now.sc ≤ 18;
+  trim-measure = λ now. now.sc;
+}
+
+abbrev pub format_decimal {𝓁} : format_decimal-given {𝓁, _}
+format_decimal = record {
+  digits = λ now. ⊤;
+  digits-measure = λ now. now.rem;
+  emit_int = λ now. now.i ≤ length now.rev_digits;
+  emit_int-measure = λ now. now.i;
+  emit_pad = λ now. now.p ≤ now.pad;
+  emit_pad-measure = λ now. now.pad - now.p;
+  emit_frac_small = λ now. now.i ≤ length now.rev_digits;
+  emit_frac_small-measure = λ now. now.i;
+  emit_whole = λ now. (now.emitted ≤ now.int_len) × (now.idx + now.emitted ≡ length now.rev_digits) × (now.int_len ≤ length now.rev_digits);
+  emit_whole-measure = λ now. now.int_len - now.emitted;
+  emit_frac = λ now. now.idx ≤ length now.rev_digits;
+  emit_frac-measure = λ now. now.idx;
+}

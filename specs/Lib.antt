@@ -1,0 +1,8 @@
+-- Copyright 2026 rattle-fin contributors
+-- SPDX-License-Identifier: Apache-2.0
+
+pub from Rattle.fin_money.specs use ValueEq, upscale_preserves_value
+pub from Rattle.fin_allocate.specs use IsAllocation
+pub from Rattle.fin_ledger.specs use IsBalanced
+pub from Rattle.fin_lots.specs use total_units, total_cost
+pub from Rattle.fin_settlement.specs use balance_sum, AllValidTransfers

@@ -1,0 +1,188 @@
+-- Copyright 2026 rattle-fin contributors
+-- SPDX-License-Identifier: Apache-2.0
+
+-- Exact mathematical specification and proved theorems for all 10 financial rounding modes.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌<◌
+from RattleIntegers.Integer use
+    floor_div, modulo, negsuc, pos, ℤ, ◌*ℤ◌, ◌+ℤ◌, ◌-ℤ◌, ◌<ℤ◌
+from RattleIntegers.Proofs.Integer use
+    eq_of_parts, integers, negative_part-mul, positive_part-mul
+from RattleIntegers.Proofs.Modulo use floor_div-modulo, modulo-lt
+from native.Bool use eqb, leb, ltb
+from std.Bool use Bool, cond, false, true
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use refl, subst, sym, ◌≡◌
+
+pub data RoundMode : Type 0 where
+  Down : RoundMode             -- floor (toward -inf)
+  Up : RoundMode               -- ceil (toward +inf)
+  TowardsZero : RoundMode      -- trunc (toward 0)
+  AwayFromZero : RoundMode     -- away from 0
+  HalfUp : RoundMode           -- nearest, ties toward +inf
+  HalfDown : RoundMode         -- nearest, ties toward -inf
+  HalfEven : RoundMode         -- banker's rounding (nearest, ties to even)
+  HalfOdd : RoundMode          -- nearest, ties to odd
+  HalfTowardsZero : RoundMode  -- nearest, ties toward 0
+  HalfAwayFromZero : RoundMode -- nearest, ties away from 0
+
+-- Exact floor division identity: (floor_div a d) * d + (modulo a d) == a
+pub floor_div_identity : (a : ℤ) (d : ℕ)
+    → 0 < d
+    → floor_div a d *ℤ pos d +ℤ pos (modulo a d) ≡ a
+floor_div_identity a d d_pos =
+    let fm = floor_div-modulo d d_pos a in
+    eq_of_parts _ _ (
+      omega only (
+        fm,
+        positive_part-mul (floor_div a d) (pos d),
+        negative_part-mul (floor_div a d) (pos d),
+        integers))
+
+-- Helper: is an integer strictly negative?
+abbrev pub is_neg_z : ℤ → Bool
+is_neg_z (pos _) = false
+is_neg_z (negsuc _) = true
+
+-- Helper: is an integer even?
+abbrev pub is_even_z : ℤ → Bool
+is_even_z a = eqb (modulo a 2) 0
+
+abbrev pub round_div_body : RoundMode → ℤ → ℕ → ℤ
+round_div_body mode a d =
+    let q = floor_div a d in
+    let r = modulo a d in
+    let q1 = q +ℤ pos 1 in
+    elim mode [
+      | Down ↦ q
+      | Up ↦ q1
+      | TowardsZero ↦ cond (is_neg_z a) q1 q
+      | AwayFromZero ↦ cond (is_neg_z a) q q1
+      | HalfUp ↦ cond (leb d (2 * r)) q1 q
+      | HalfDown ↦ cond (ltb d (2 * r)) q1 q
+      | HalfEven ↦ cond (ltb d (2 * r)) q1 (cond (ltb (2 * r) d) q (cond (is_even_z q) q q1))
+      | HalfOdd ↦ cond (ltb d (2 * r)) q1 (cond (ltb (2 * r) d) q (cond (is_even_z q) q1 q))
+      | HalfTowardsZero ↦ cond (ltb d (2 * r)) q1 (cond (ltb (2 * r) d) q (cond (is_neg_z a) q1 q))
+      | HalfAwayFromZero ↦ cond (ltb d (2 * r)) q1 (cond (ltb (2 * r) d) q (cond (is_neg_z a) q q1))
+    ]
+
+-- Pure mathematical specification of rounded division `a / d` (for `d > 0`).
+-- Every mode returns either `q = floor_div a d` or (only when r > 0) `q + 1`.
+abbrev pub round_div : RoundMode → ℤ → ℕ → ℤ
+round_div mode a d =
+    cond (eqb (modulo a d) 0) (floor_div a d) (round_div_body mode a d)
+
+-- THEOREM 1 (Exactness): When d divides a exactly, ALL 10 rounding modes return floor_div a d.
+pub round_div_exact : (mode : RoundMode) (a : ℤ) (d : ℕ)
+    → modulo a d ≡ 0
+    → round_div mode a d ≡ floor_div a d
+round_div_exact mode a d zero_rem = grind_qf only (zero_rem)
+
+cond_branch : {A : Type 0} (P : A → Type 0) (b : Bool) (t f : A) → P t → P f → P (cond b t f)
+cond_branch _ true _ _ pt _ = pt
+cond_branch _ false _ _ _ pf = pf
+
+-- THEOREM 2 (Strict Bracketing): For EVERY rounding mode, round_div is either floor_div,
+-- or (only when remainder > 0) floor_div + 1.
+abbrev pub IsBracket : ℤ → ℕ → ℤ → Type 0
+IsBracket a d v =
+    (v ≡ floor_div a d) ⊎ ((0 < modulo a d) × (v ≡ floor_div a d +ℤ pos 1))
+
+body_brackets : (mode : RoundMode) (a : ℤ) (d : ℕ) → 0 < modulo a d → IsBracket a d (round_div_body mode a d)
+body_brackets Down _ _ _ = inl refl
+body_brackets Up _ _ nz = inr (nz, refl)
+body_brackets TowardsZero a d nz = cond_branch (IsBracket a d) (is_neg_z a) _ _ (inr (nz, refl)) (inl refl)
+body_brackets AwayFromZero a d nz = cond_branch (IsBracket a d) (is_neg_z a) _ _ (inl refl) (inr (nz, refl))
+body_brackets HalfUp a d nz = cond_branch (IsBracket a d) _ _ _ (inr (nz, refl)) (inl refl)
+body_brackets HalfDown a d nz = cond_branch (IsBracket a d) _ _ _ (inr (nz, refl)) (inl refl)
+body_brackets HalfEven a d nz =
+    cond_branch (IsBracket a d) _ _ _ (inr (nz, refl))
+      (cond_branch (IsBracket a d) _ _ _ (inl refl)
+        (cond_branch (IsBracket a d) _ _ _ (inl refl) (inr (nz, refl))))
+body_brackets HalfOdd a d nz =
+    cond_branch (IsBracket a d) _ _ _ (inr (nz, refl))
+      (cond_branch (IsBracket a d) _ _ _ (inl refl)
+        (cond_branch (IsBracket a d) _ _ _ (inr (nz, refl)) (inl refl)))
+body_brackets HalfTowardsZero a d nz =
+    cond_branch (IsBracket a d) _ _ _ (inr (nz, refl))
+      (cond_branch (IsBracket a d) _ _ _ (inl refl)
+        (cond_branch (IsBracket a d) _ _ _ (inr (nz, refl)) (inl refl)))
+body_brackets HalfAwayFromZero a d nz =
+    cond_branch (IsBracket a d) _ _ _ (inr (nz, refl))
+      (cond_branch (IsBracket a d) _ _ _ (inl refl)
+        (cond_branch (IsBracket a d) _ _ _ (inl refl) (inr (nz, refl))))
+
+pub round_div_brackets : (mode : RoundMode) (a : ℤ) (d : ℕ) → IsBracket a d (round_div mode a d)
+round_div_brackets mode a d = go (eqb (modulo a d) 0) refl
+  where
+    go : (b : Bool) → eqb (modulo a d) 0 ≡ b → IsBracket a d (round_div mode a d)
+    go true h = inl (grind_qf only (h))
+    go false h =
+        let nz : 0 < modulo a d = grind only (h) in
+        subst (λ b'. IsBracket a d (cond b' (floor_div a d) (round_div_body mode a d)))
+          (sym h) (body_brackets mode a d nz)
+
+mul_succ_parts : (q : ℤ) (d : ℕ)
+    → (q +ℤ pos 1) *ℤ pos d ≡ q *ℤ pos d +ℤ pos d
+mul_succ_parts (pos m) d = eq_of_parts _ _ omega
+mul_succ_parts (negsuc zero) d = eq_of_parts _ _ (omega integers)
+mul_succ_parts (negsuc (suc m)) d =
+    let h : negsuc (suc m) +ℤ pos 1 ≡ negsuc m = eq_of_parts _ _ (omega integers) in
+    let base : negsuc m *ℤ pos d ≡ negsuc (suc m) *ℤ pos d +ℤ pos d =
+      eq_of_parts _ _ (omega only (positive_part-mul (negsuc m) (pos d), negative_part-mul (negsuc m) (pos d), positive_part-mul (negsuc (suc m)) (pos d), negative_part-mul (negsuc (suc m)) (pos d), integers)) in
+    subst (λ x. x *ℤ pos d ≡ negsuc (suc m) *ℤ pos d +ℤ pos d) (sym h) base
+
+-- THEOREM 3 (Strict < 1 minor-unit error bound):
+-- For EVERY rounding mode, `round_div mode a d * d - d < a < round_div mode a d * d + d`.
+pub round_div_error_bound : (mode : RoundMode) (a : ℤ) (d : ℕ)
+    → 0 < d
+    → ((round_div mode a d *ℤ pos d -ℤ pos d) <ℤ a)
+      × (a <ℤ (round_div mode a d *ℤ pos d +ℤ pos d))
+round_div_error_bound mode a d d_pos =
+    let fm = floor_div-modulo d d_pos a in
+    let rm = modulo-lt d d_pos a in
+    let P : ℤ → Type 0 = λ q. ((q *ℤ pos d -ℤ pos d) <ℤ a) × (a <ℤ (q *ℤ pos d +ℤ pos d)) in
+    let q = floor_div a d in
+    let q1 = q +ℤ pos 1 in
+    elim (round_div_brackets mode a d) [
+      | inl is_q ↦
+          let lower : (q *ℤ pos d -ℤ pos d) <ℤ a =
+            record { by_parts = omega only (fm, rm, positive_part-mul q (pos d), negative_part-mul q (pos d), integers) } in
+          let upper : a <ℤ (q *ℤ pos d +ℤ pos d) =
+            record { by_parts = omega only (fm, rm, positive_part-mul q (pos d), negative_part-mul q (pos d), integers) } in
+          subst P (sym is_q) (lower, upper)
+      | inr both ↦
+          let nz : 0 < modulo a d = both.0 in
+          let is_q1 : round_div mode a d ≡ q1 = both.1 in
+          let ms = mul_succ_parts q d in
+          let lower_base : ((q *ℤ pos d +ℤ pos d) -ℤ pos d) <ℤ a =
+            record { by_parts = omega only (fm, rm, nz, positive_part-mul q (pos d), negative_part-mul q (pos d), integers) } in
+          let upper_base : a <ℤ ((q *ℤ pos d +ℤ pos d) +ℤ pos d) =
+            record { by_parts = omega only (fm, rm, nz, positive_part-mul q (pos d), negative_part-mul q (pos d), integers) } in
+          let lower : (q1 *ℤ pos d -ℤ pos d) <ℤ a =
+            subst (λ x. (x -ℤ pos d) <ℤ a) (sym ms) lower_base in
+          let upper : a <ℤ (q1 *ℤ pos d +ℤ pos d) =
+            subst (λ x. a <ℤ (x +ℤ pos d)) (sym ms) upper_base in
+          subst P (sym is_q1) (lower, upper)
+    ]
+
+-- THEOREM 4 (Banker's Rounding Tie-to-Even):
+-- On an exact half tie (2 * r == d, r > 0), HalfEven ALWAYS produces an even integer.
+pub half_even_tie_is_even : (a : ℤ) (d : ℕ)
+    → 0 < modulo a d
+    → 2 * modulo a d ≡ d
+    → is_even_z (round_div HalfEven a d) ≡ true
+half_even_tie_is_even a d nz tie =
+    let eq0 : eqb (modulo a d) 0 ≡ false = grind only (nz) in
+    let lt1 : ltb d (2 * modulo a d) ≡ false = grind only (tie) in
+    let lt2 : ltb (2 * modulo a d) d ≡ false = grind only (tie) in
+    let q = floor_div a d in
+    let step : round_div HalfEven a d ≡ cond (is_even_z q) q (q +ℤ pos 1) =
+      grind_qf only (eq0, lt1, lt2) in
+    let res : is_even_z (cond (is_even_z q) q (q +ℤ pos 1)) ≡ true =
+      go (is_even_z q) refl in
+    subst (λ v. is_even_z v ≡ true) (sym step) res
+  where
+    go : (b : Bool) → is_even_z (floor_div a d) ≡ b → is_even_z (cond b (floor_div a d) (floor_div a d +ℤ pos 1)) ≡ true
+    go true h = h
+    go false h = grind (integers, h)

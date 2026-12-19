@@ -1,0 +1,62 @@
+-- Copyright 2026 rattle-fin contributors
+-- SPDX-License-Identifier: Apache-2.0
+
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Rattle.fin_allocate.crate.given use
+    allocate_first-given, apportion-given, distribute_even-given, sum_slice-given
+from Rattle.fin_money.specs.Sums use sum_z
+from RattleGenerated.Prelude use length, min, pos, ℕ, ℤ, ◌*ℤ◌, ◌+ℤ◌, ◌-◌, ◌≡◌, ◌≤◌, ◌≤ℤ◌
+
+abbrev pub sum_slice {𝓁} : sum_slice-given {𝓁, _}
+sum_slice = record {
+  loop-x = λ now. now.acc +ℤ sum_z now.x-iterator ≡ sum_z now.xs.now;
+}
+
+abbrev pub apportion {𝓁} : apportion-given {𝓁, _}
+apportion = record {
+  validate = λ now. now.i ≤ now.n;
+  validate-measure = λ now. now.n - now.i;
+  base = λ now. (now.j ≤ now.n)
+      × (length now.shares ≡ now.j)
+      × (length now.remainders ≡ now.j)
+      × (length now.order ≡ now.j)
+      × (sum_z now.shares ≡ now.distributed);
+  base-measure = λ now. now.n - now.j;
+  sort_outer = λ now. (now.a ≤ now.n) × (length now.order ≡ now.n);
+  sort_outer-measure = λ now. now.n - now.a;
+  sort_inner = λ now. (now.pos_i ≤ now.a) × (length now.order ≡ now.n);
+  sort_inner-measure = λ now. now.pos_i;
+  distribute = λ now. (now.k ≤ now.rem_count)
+      × (length now.shares ≡ now.n)
+      × (sum_z now.shares ≡ now.distributed +ℤ pos now.k);
+  distribute-measure = λ now. now.rem_count - now.k;
+}
+
+abbrev pub allocate_first {𝓁} : allocate_first-given {𝓁, _}
+allocate_first = record {
+  validate = λ now. now.i ≤ now.n;
+  validate-measure = λ now. now.n - now.i;
+  base = λ now. (now.j ≤ now.n)
+      × (length now.shares ≡ now.j)
+      × (sum_z now.shares ≡ now.distributed);
+  base-measure = λ now. now.n - now.j;
+  distribute = λ now. (now.k ≤ now.n)
+      × (length now.shares ≡ now.n)
+      × (pos 0 ≤ℤ now.remaining)
+      × (sum_z now.shares +ℤ now.remaining ≡ now.amount);
+  distribute-measure = λ now. now.n - now.k;
+}
+
+abbrev pub distribute_even {𝓁} : distribute_even-given {𝓁, _}
+distribute_even = record {
+  fill_exact = λ now. (now.i ≤ now.count)
+      × (length now.out ≡ now.i)
+      × (sum_z now.out ≡ now.q *ℤ pos now.i);
+  fill_exact-measure = λ now. now.count - now.i;
+  fill = λ now. (now.i ≤ now.count)
+      × (length now.out ≡ now.i)
+      × (sum_z now.out ≡ now.q *ℤ pos now.i +ℤ pos (min now.i now.rem_u));
+  fill-measure = λ now. now.count - now.i;
+}

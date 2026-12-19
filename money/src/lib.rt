@@ -1,0 +1,669 @@
+// Copyright 2026 rattle-fin contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! Formally verified exact monetary arithmetic, currencies, and all 10 financial rounding modes.
+//!
+//! Every public operation in this crate is `#[total]` (guaranteed to terminate, guaranteed never
+//! to panic, and guaranteed never to silently overflow or lose precision).
+
+#![targets("x86_64-linux")]
+
+use core::cmp::Ordering;
+
+ghost { from Rattle.fin_money.specs.Rounding use RoundMode, round_div };
+ghost { from Rattle.fin_money.specs use ValueEq };
+ghost { from RattleIntegers.Integer use floor_div, modulo, pos };
+
+/// Errors returned by verified financial operations.
+#[derive(Copy, Clone, PartialEq, Eq, Debug)]
+pub enum FinError {
+    Overflow,
+    InvalidDivisor,
+    InvalidCurrency,
+    InvalidScale,
+    CurrencyMismatch,
+    InvalidRatios,
+    UnbalancedLedger,
+    InsufficientUnits,
+    NegativeQuantity,
+    InvalidSplitRatio,
+    DuplicateParticipant,
+    NoMatchingLot,
+}
+
+/// ISO-4217 (or custom) currency definition with verified base (`>= 2`) and exponent (`<= 18`).
+#[derive(Copy, Clone, PartialEq, Eq, Debug)]
+pub struct Currency {
+    pub code: u32,
+    pub base: u8,
+    pub exponent: u8,
+    ghost valid_base: { 2 ≤ base },
+    ghost valid_exp: { exponent ≤ 18 },
+}
+
+impl Currency {
+    #[total]
+    pub fn new(code: u32, base: u8, exponent: u8) -> Result<Currency, FinError> {
+        if base < 2 || exponent > 18 {
+            return Err(FinError::InvalidCurrency);
+        }
+        Ok(Currency { code, base, exponent })
+    }
+
+    #[total]
+    pub fn usd() -> Currency { Currency { code: 0x555344, base: 10, exponent: 2 } }
+
+    #[total]
+    pub fn eur() -> Currency { Currency { code: 0x455552, base: 10, exponent: 2 } }
+
+    #[total]
+    pub fn gbp() -> Currency { Currency { code: 0x474250, base: 10, exponent: 2 } }
+
+    #[total]
+    pub fn jpy() -> Currency { Currency { code: 0x4A5059, base: 10, exponent: 0 } }
+
+    #[total]
+    pub fn kwd() -> Currency { Currency { code: 0x4B5744, base: 10, exponent: 3 } }
+
+    #[total]
+    pub fn chf() -> Currency { Currency { code: 0x434846, base: 10, exponent: 2 } }
+
+    #[total]
+    pub fn btc() -> Currency { Currency { code: 0x425443, base: 10, exponent: 8 } }
+
+    #[total]
+    pub fn mga() -> Currency { Currency { code: 0x4D4741, base: 5, exponent: 1 } }
+
+    /// Standard ISO-4217 currency lookup by 3-letter ASCII code packed in `u32`.
+    #[total]
+    pub fn from_code(code: u32) -> Option<Currency> {
+        if code == 0x555344 {
+            Some(Currency::usd())
+        } else if code == 0x455552 {
+            Some(Currency::eur())
+        } else if code == 0x474250 {
+            Some(Currency::gbp())
+        } else if code == 0x4A5059 {
+            Some(Currency::jpy())
+        } else if code == 0x4B5744 {
+            Some(Currency::kwd())
+        } else if code == 0x434846 {
+            Some(Currency::chf())
+        } else if code == 0x425443 {
+            Some(Currency::btc())
+        } else if code == 0x4D4741 {
+            Some(Currency::mga())
+        } else {
+            None
+        }
+    }
+}
+
+/// All 10 standard financial rounding modes (Dinero.js, MoneyPHP, Beancount, IEEE-754 decimal).
+#[derive(Copy, Clone, PartialEq, Eq, Debug)]
+pub enum RoundingMode {
+    Down,
+    Up,
+    TowardsZero,
+    AwayFromZero,
+    HalfUp,
+    HalfDown,
+    HalfEven,
+    HalfOdd,
+    HalfTowardsZero,
+    HalfAwayFromZero,
+}
+
+/// Checked integer exponentiation `base ^ exp` in `i128`.
+/// Guaranteed never to overflow and to return strictly positive values for `base >= 2`.
+#[total]
+pub fn pow_i128(base: u8, exp: u8) -> Result<i128, FinError>
+    requires { 2 ≤ base }
+    ensures positive { (v : ℤ) → result ≡ Ok v → pos 0 <ℤ v }
+    ensures exact { (v : ℤ) → result ≡ Ok v → v ≡ pos (base ^ exp) }
+{
+    let mut acc: i128 = 1;
+    let b: i128 = i128::from(base);
+    let mut i: u8 = 0;
+    'pow: while i < exp {
+        match acc.checked_mul(b) {
+            Some(next) => {
+                acc = next;
+                i += 1;
+            }
+            None => return Err(FinError::Overflow),
+        }
+    }
+    Ok(acc)
+}
+
+/// Exact integer division with verified rounding mode (`den > 0`).
+///
+/// Guarantees:
+/// - Rejects `den <= 0` with `FinError::InvalidDivisor`.
+/// - Never overflows (`Err(FinError::Overflow)` if `q + 1` would exceed `i128::MAX`).
+/// - Result satisfies `round_div_error_bound`: strictly within `< 1` unit of the exact rational quotient.
+/// - On exact multiples (`num % den == 0`), all 10 modes agree identically.
+#[total]
+pub fn div_round(num: i128, den: i128, mode: RoundingMode) -> Result<i128, FinError> {
+    if den <= 0 {
+        return Err(FinError::InvalidDivisor);
+    }
+    let Some(q) = num.checked_div_euclid(den) else {
+        return Err(FinError::Overflow);
+    };
+    let Some(r) = num.checked_rem_euclid(den) else {
+        return Err(FinError::Overflow);
+    };
+    if r == 0 {
+        return Ok(q);
+    }
+
+    let round_up = match mode {
+        RoundingMode::Down => false,
+        RoundingMode::Up => true,
+        RoundingMode::TowardsZero => num < 0,
+        RoundingMode::AwayFromZero => num >= 0,
+        RoundingMode::HalfUp => {
+            // Compare 2 * r >= den without overflowing 2 * r: r >= den - r
+            r >= den - r
+        }
+        RoundingMode::HalfDown => {
+            // Compare 2 * r > den without overflow: r > den - r
+            r > den - r
+        }
+        RoundingMode::HalfEven => {
+            let rem_comp = den - r;
+            if r > rem_comp {
+                true
+            } else if r < rem_comp {
+                false
+            } else {
+                // Exact tie: round up iff q is odd
+                (q.rem_euclid(2)) != 0
+            }
+        }
+        RoundingMode::HalfOdd => {
+            let rem_comp = den - r;
+            if r > rem_comp {
+                true
+            } else if r < rem_comp {
+                false
+            } else {
+                // Exact tie: round up iff q is even
+                (q.rem_euclid(2)) == 0
+            }
+        }
+        RoundingMode::HalfTowardsZero => {
+            let rem_comp = den - r;
+            if r > rem_comp {
+                true
+            } else if r < rem_comp {
+                false
+            } else {
+                num < 0
+            }
+        }
+        RoundingMode::HalfAwayFromZero => {
+            let rem_comp = den - r;
+            if r > rem_comp {
+                true
+            } else if r < rem_comp {
+                false
+            } else {
+                num >= 0
+            }
+        }
+    };
+
+    if round_up {
+        match q.checked_add(1) {
+            Some(q1) => Ok(q1),
+            None => Err(FinError::Overflow),
+        }
+    } else {
+        Ok(q)
+    }
+}
+
+/// Exact 128-bit scaled monetary value with verified scale bound (`scale <= 18`).
+#[derive(Copy, Clone, PartialEq, Eq, Debug)]
+pub struct Money {
+    pub amount: i128,
+    pub currency: Currency,
+    pub scale: u8,
+    ghost valid_scale: { scale ≤ 18 },
+}
+
+impl Money {
+    #[total]
+    pub fn new(amount: i128, currency: Currency, scale: u8) -> Result<Money, FinError> {
+        if scale > 18 {
+            return Err(FinError::InvalidScale);
+        }
+        Ok(Money { amount, currency, scale })
+    }
+
+    #[total]
+    pub fn minor(amount: i128, currency: Currency) -> Money {
+        Money { amount, currency, scale: currency.exponent }
+    }
+
+    #[total]
+    pub fn zero(currency: Currency) -> Money {
+        Money { amount: 0, currency, scale: currency.exponent }
+    }
+
+    #[total]
+    pub fn is_zero(&self) -> bool {
+        self.amount == 0
+    }
+
+    #[total]
+    pub fn is_positive(&self) -> bool {
+        self.amount > 0
+    }
+
+    #[total]
+    pub fn is_negative(&self) -> bool {
+        self.amount < 0
+    }
+
+    #[total]
+    pub fn negate(&self) -> Result<Money, FinError> {
+        let Some(neg) = self.amount.checked_neg() else {
+            return Err(FinError::Overflow);
+        };
+        Ok(Money { amount: neg, currency: self.currency, scale: self.scale })
+    }
+
+    /// Transform scale cleanly: upscaling multiplies by exact `base^(new - old)`,
+    /// downscaling uses verified `div_round` with bounded `< 1` unit error.
+    #[total]
+    pub fn transform_scale(&self, new_scale: u8, mode: RoundingMode) -> Result<Money, FinError> {
+        if new_scale > 18 {
+            return Err(FinError::InvalidScale);
+        }
+        if new_scale == self.scale {
+            return Ok(*self);
+        }
+        if new_scale > self.scale {
+            let diff = new_scale - self.scale;
+            let factor = match pow_i128(self.currency.base, diff) {
+                Ok(f) => f,
+                Err(e) => return Err(e),
+            };
+            let Some(scaled) = self.amount.checked_mul(factor) else {
+                return Err(FinError::Overflow);
+            };
+            Ok(Money { amount: scaled, currency: self.currency, scale: new_scale })
+        } else {
+            let diff = self.scale - new_scale;
+            let factor = match pow_i128(self.currency.base, diff) {
+                Ok(f) => f,
+                Err(e) => return Err(e),
+            };
+            let rounded = match div_round(self.amount, factor, mode) {
+                Ok(v) => v,
+                Err(e) => return Err(e),
+            };
+            Ok(Money { amount: rounded, currency: self.currency, scale: new_scale })
+        }
+    }
+
+    /// Normalize two same-currency monetary values to their maximum scale with exact value preservation.
+    #[total]
+    pub fn normalize_pair(a: Money, b: Money) -> Result<(Money, Money), FinError> {
+        if a.currency.code != b.currency.code
+            || a.currency.base != b.currency.base
+            || a.currency.exponent != b.currency.exponent
+        {
+            return Err(FinError::CurrencyMismatch);
+        }
+        if a.scale == b.scale {
+            return Ok((a, b));
+        }
+        if a.scale < b.scale {
+            let a_up = match a.transform_scale(b.scale, RoundingMode::Down) {
+                Ok(v) => v,
+                Err(e) => return Err(e),
+            };
+            Ok((a_up, b))
+        } else {
+            let b_up = match b.transform_scale(a.scale, RoundingMode::Down) {
+                Ok(v) => v,
+                Err(e) => return Err(e),
+            };
+            Ok((a, b_up))
+        }
+    }
+
+    /// Exact checked addition across scales (same currency required).
+    #[total]
+    pub fn add(self, other: Money) -> Result<Money, FinError> {
+        let (a, b) = match Money::normalize_pair(self, other) {
+            Ok(p) => p,
+            Err(e) => return Err(e),
+        };
+        let Some(sum) = a.amount.checked_add(b.amount) else {
+            return Err(FinError::Overflow);
+        };
+        Ok(Money { amount: sum, currency: a.currency, scale: a.scale })
+    }
+
+    /// Exact checked subtraction across scales (same currency required).
+    #[total]
+    pub fn sub(self, other: Money) -> Result<Money, FinError> {
+        let (a, b) = match Money::normalize_pair(self, other) {
+            Ok(p) => p,
+            Err(e) => return Err(e),
+        };
+        let Some(diff) = a.amount.checked_sub(b.amount) else {
+            return Err(FinError::Overflow);
+        };
+        Ok(Money { amount: diff, currency: a.currency, scale: a.scale })
+    }
+
+    /// Exact integer multiplication (preserves scale, never overflows silently).
+    #[total]
+    pub fn mul_int(self, factor: i128) -> Result<Money, FinError> {
+        let Some(prod) = self.amount.checked_mul(factor) else {
+            return Err(FinError::Overflow);
+        };
+        Ok(Money { amount: prod, currency: self.currency, scale: self.scale })
+    }
+
+    /// Exact scaled multiplication: multiplies by `factor / base^factor_scale`.
+    /// When `self.scale + factor_scale <= 18`, exact scale is preserved without rounding!
+    /// Otherwise downscales to 18 with the specified `RoundingMode`.
+    #[total]
+    pub fn mul_scaled(
+        self,
+        factor: i128,
+        factor_scale: u8,
+        mode: RoundingMode,
+    ) -> Result<Money, FinError> {
+        if factor_scale > 18 {
+            return Err(FinError::InvalidScale);
+        }
+        let Some(prod) = self.amount.checked_mul(factor) else {
+            return Err(FinError::Overflow);
+        };
+        let combined = self.scale + factor_scale;
+        if combined <= 18 {
+            Ok(Money { amount: prod, currency: self.currency, scale: combined })
+        } else {
+            let excess = combined - 18;
+            let div = match pow_i128(self.currency.base, excess) {
+                Ok(f) => f,
+                Err(e) => return Err(e),
+            };
+            let rounded = match div_round(prod, div, mode) {
+                Ok(v) => v,
+                Err(e) => return Err(e),
+            };
+            Ok(Money { amount: rounded, currency: self.currency, scale: 18 })
+        }
+    }
+
+    /// Exact cross-scale comparison for same-currency monetary values.
+    #[total]
+    pub fn compare(self, other: Money) -> Result<Ordering, FinError> {
+        let (a, b) = match Money::normalize_pair(self, other) {
+            Ok(p) => p,
+            Err(e) => return Err(e),
+        };
+        if a.amount < b.amount {
+            Ok(Ordering::Less)
+        } else if a.amount > b.amount {
+            Ok(Ordering::Greater)
+        } else {
+            Ok(Ordering::Equal)
+        }
+    }
+
+    /// Trim redundant trailing zeros down to `currency.exponent`, preserving exact rational value.
+    #[total]
+    pub fn trim_scale(self) -> Money {
+        let base: i128 = i128::from(self.currency.base);
+        let mut amt = self.amount;
+        let mut sc = self.scale;
+        'trim: while sc > self.currency.exponent {
+            match amt.checked_rem(base) {
+                Some(0) => match amt.checked_div(base) {
+                    Some(q) => {
+                        amt = q;
+                        sc -= 1;
+                    }
+                    None => break,
+                },
+                _ => break,
+            }
+        }
+        Money { amount: amt, currency: self.currency, scale: sc }
+    }
+
+    /// Convert to another currency using an exact scaled exchange rate `rate_num / 10^rate_scale`.
+    /// Target scale is `max(self.scale + rate_scale, target.exponent)` clamped to 18 with `mode`.
+    #[total]
+    pub fn convert(
+        self,
+        target: Currency,
+        rate_num: i128,
+        rate_scale: u8,
+        mode: RoundingMode,
+    ) -> Result<Money, FinError> {
+        if rate_scale > 18 || rate_num < 0 {
+            return Err(FinError::InvalidScale);
+        }
+        let Some(prod) = self.amount.checked_mul(rate_num) else {
+            return Err(FinError::Overflow);
+        };
+        let raw_scale = self.scale + rate_scale;
+        if raw_scale <= 18 {
+            let base_money = Money { amount: prod, currency: target, scale: raw_scale };
+            if raw_scale < target.exponent {
+                base_money.transform_scale(target.exponent, mode)
+            } else {
+                Ok(base_money)
+            }
+        } else {
+            let excess = raw_scale - 18;
+            let div = match pow_i128(target.base, excess) {
+                Ok(f) => f,
+                Err(e) => return Err(e),
+            };
+            let rounded = match div_round(prod, div, mode) {
+                Ok(v) => v,
+                Err(e) => return Err(e),
+            };
+            Ok(Money { amount: rounded, currency: target, scale: 18 })
+        }
+    }
+
+    /// Split into `(major, minor)` units such that `major * base^scale + minor == self.amount`.
+    #[total]
+    pub fn to_units(self) -> Result<(i128, i128), FinError> {
+        let factor = match pow_i128(self.currency.base, self.scale) {
+            Ok(f) => f,
+            Err(e) => return Err(e),
+        };
+        let Some(major) = self.amount.checked_div(factor) else {
+            return Err(FinError::Overflow);
+        };
+        let Some(minor) = self.amount.checked_rem(factor) else {
+            return Err(FinError::Overflow);
+        };
+        Ok((major, minor))
+    }
+
+    /// Check whether two monetary values share the exact same currency definition.
+    #[total]
+    pub fn has_same_currency(self, other: Money) -> bool {
+        self.currency.code == other.currency.code
+            && self.currency.base == other.currency.base
+            && self.currency.exponent == other.currency.exponent
+    }
+
+    /// Exact cross-scale value equality (same currency required).
+    #[total]
+    pub fn has_same_amount(self, other: Money) -> Result<bool, FinError> {
+        match self.compare(other) {
+            Ok(Ordering::Equal) => Ok(true),
+            Ok(_) => Ok(false),
+            Err(e) => Err(e),
+        }
+    }
+
+    /// Normalize a slice of same-currency monetary values to their maximum scale.
+    #[total]
+    pub fn normalize_slice(items: &[Money]) -> Result<Vec<Money>, FinError> {
+        let mut first_opt: Option<Money> = None;
+        let mut max_scale: u8 = 0;
+        for &item in items {
+            match first_opt {
+                None => {
+                    first_opt = Some(item);
+                    max_scale = item.scale;
+                }
+                Some(first) => {
+                    if !first.has_same_currency(item) {
+                        return Err(FinError::CurrencyMismatch);
+                    }
+                    if item.scale > max_scale {
+                        max_scale = item.scale;
+                    }
+                }
+            }
+        }
+        let mut out: Vec<Money> = Vec::new();
+        for &item in items {
+            let scaled = match item.transform_scale(max_scale, RoundingMode::Down) {
+                Ok(v) => v,
+                Err(e) => return Err(e),
+            };
+            out.push(scaled);
+        }
+        Ok(out)
+    }
+
+    /// Exact minimum across a non-empty slice of same-currency monetary values (cross-scale safe).
+    #[total]
+    pub fn min_slice(items: &[Money]) -> Result<Money, FinError> {
+        let mut best_opt: Option<Money> = None;
+        for &item in items {
+            match best_opt {
+                None => best_opt = Some(item),
+                Some(best) => {
+                    let ord = match item.compare(best) {
+                        Ok(o) => o,
+                        Err(e) => return Err(e),
+                    };
+                    if ord == Ordering::Less {
+                        best_opt = Some(item);
+                    }
+                }
+            }
+        }
+        match best_opt {
+            Some(best) => Ok(best),
+            None => Err(FinError::InvalidRatios),
+        }
+    }
+
+    /// Exact maximum across a non-empty slice of same-currency monetary values (cross-scale safe).
+    #[total]
+    pub fn max_slice(items: &[Money]) -> Result<Money, FinError> {
+        let mut best_opt: Option<Money> = None;
+        for &item in items {
+            match best_opt {
+                None => best_opt = Some(item),
+                Some(best) => {
+                    let ord = match item.compare(best) {
+                        Ok(o) => o,
+                        Err(e) => return Err(e),
+                    };
+                    if ord == Ordering::Greater {
+                        best_opt = Some(item);
+                    }
+                }
+            }
+        }
+        match best_opt {
+            Some(best) => Ok(best),
+            None => Err(FinError::InvalidRatios),
+        }
+    }
+}
+
+/// Format an exact base-10 scaled integer `(amount, scale)` as a decimal string (e.g. `-5, 2 -> "-0.05"`).
+/// Zero floating-point operations: exact for every `i128` value.
+#[total]
+pub fn format_decimal(amount: i128, scale: u8) -> Result<String, FinError> {
+    if scale > 18 {
+        return Err(FinError::InvalidScale);
+    }
+    let neg = amount < 0;
+    let mag: u128 = amount.unsigned_abs();
+
+    let mut rev_digits: Vec<u8> = Vec::new();
+    let mut rem = mag;
+    if rem == 0 {
+        rev_digits.push(b'0');
+    } else {
+        'digits: while rem > 0 {
+            let d = (rem % 10) as u8;
+            rev_digits.push(b'0' + d);
+            rem /= 10;
+        }
+    }
+
+    let sc: usize = usize::from(scale);
+    let mut bytes: Vec<u8> = Vec::new();
+    if neg {
+        bytes.push(b'-');
+    }
+    if sc == 0 {
+        let mut i = rev_digits.len();
+        'emit_int: while i > 0 {
+            i -= 1;
+            bytes.push(rev_digits[i]);
+        }
+    } else if rev_digits.len() <= sc {
+        bytes.push(b'0');
+        bytes.push(b'.');
+        let pad = sc - rev_digits.len();
+        let mut p: usize = 0;
+        'emit_pad: while p < pad {
+            bytes.push(b'0');
+            p += 1;
+        }
+        let mut i = rev_digits.len();
+        'emit_frac_small: while i > 0 {
+            i -= 1;
+            bytes.push(rev_digits[i]);
+        }
+    } else {
+        let int_len = rev_digits.len() - sc;
+        let mut idx = rev_digits.len();
+        let mut emitted: usize = 0;
+        'emit_whole: while emitted < int_len {
+            idx -= 1;
+            bytes.push(rev_digits[idx]);
+            emitted += 1;
+        }
+        bytes.push(b'.');
+        'emit_frac: while idx > 0 {
+            idx -= 1;
+            bytes.push(rev_digits[idx]);
+        }
+    }
+
+    match String::from_utf8(bytes) {
+        Ok(s) => Ok(s),
+        Err(_) => Err(FinError::Overflow),
+    }
+}
+
+#[cfg(test)]
+mod tests;

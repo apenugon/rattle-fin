@@ -1,0 +1,44 @@
+-- Copyright 2026 rattle-fin contributors
+-- SPDX-License-Identifier: Apache-2.0
+
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Rattle.fin_ledger.crate.given use
+    impl-TrialBalance-apply-given, impl-TrialBalance-balance_of-given,
+    impl-TrialBalance-total_for_currency-given, is_balanced-given, sum_currency-given
+from RattleGenerated.Prelude use length, ◌-◌, ◌≤◌
+
+abbrev pub sum_currency {𝓁} : sum_currency-given {𝓁, _}
+sum_currency = record {
+  sum = λ now. now.i ≤ length now.postings.now;
+  sum-measure = λ now. length now.postings - now.i;
+}
+
+abbrev pub is_balanced {𝓁} : is_balanced-given {𝓁, _}
+is_balanced = record {
+  outer = λ now. now.i ≤ now.n;
+  outer-measure = λ now. now.n - now.i;
+  seen_check = λ now. now.prev ≤ now.i;
+  seen_check-measure = λ now. now.i - now.prev;
+}
+
+abbrev pub impl-TrialBalance-apply {𝓁} : impl-TrialBalance-apply-given {𝓁, _}
+impl-TrialBalance-apply = record {
+  apply_loop = λ now. now.i ≤ length now.ps.now;
+  apply_loop-measure = λ now. length now.ps - now.i;
+  find_entry = λ now. now.j ≤ length now.next_entries;
+  find_entry-measure = λ now. length now.next_entries - now.j;
+}
+
+abbrev pub impl-TrialBalance-balance_of {𝓁} : impl-TrialBalance-balance_of-given {𝓁, _}
+impl-TrialBalance-balance_of = record {
+  lookup = λ now. now.i ≤ length now.self.now.entries;
+  lookup-measure = λ now. length now.self.entries - now.i;
+}
+
+abbrev pub impl-TrialBalance-total_for_currency {𝓁} : impl-TrialBalance-total_for_currency-given {𝓁, _}
+impl-TrialBalance-total_for_currency = record {
+  tot = λ now. now.i ≤ length now.self.now.entries;
+  tot-measure = λ now. length now.self.entries - now.i;
+}

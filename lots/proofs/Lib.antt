@@ -1,0 +1,12 @@
+-- Copyright 2026 rattle-fin contributors
+-- SPDX-License-Identifier: Apache-2.0
+
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from Rattle.core.specs.Lemmas.Auto use with_elements
+from Rattle.fin_lots.specs use partial_lot_conserves, split_preserves_cost_basis, total_cost-append, total_cost-snoc, total_units-append, total_units-snoc
+from RattleIntegers.Proofs.Integer use integers
+from std.List use append-nil, append_assoc
+
+pub ruleset default_tactic = (with_elements, integers, append-nil, append_assoc, total_units-append, total_cost-append, total_units-snoc, total_cost-snoc, partial_lot_conserves, split_preserves_cost_basis)

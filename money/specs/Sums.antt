@@ -1,0 +1,126 @@
+-- Copyright 2026 rattle-fin contributors
+-- SPDX-License-Identifier: Apache-2.0
+
+-- Proved integer-list sum algebra (conservation laws for allocation, double-entry ledgers,
+-- cost-basis lots, and debt settlement).
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌
+from RattleIntegers.Integer use neg_ℤ, negative_part, pos, positive_part, ℤ, ◌+ℤ◌, ◌-ℤ◌
+from RattleIntegers.Proofs.Integer use eq_of_parts, integers, negative_part-neg, positive_part-neg
+from native.List use get_or, length, set
+from std.List use List, Perm, Permᴰ, [], map, ◌++◌, ◌∷◌
+from std.Logic use ∥∥₁_elim
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- Basic commutative-group facts on ℤ (proved cleanly via positive/negative parts).
++ℤ_parts : (a b : ℤ)
+    → positive_part (a +ℤ b) + negative_part a + negative_part b
+      ≡ negative_part (a +ℤ b) + positive_part a + positive_part b
++ℤ_parts _ _ = omega integers
+
+pub +ℤ_comm : (a b : ℤ) → a +ℤ b ≡ b +ℤ a
++ℤ_comm a b = eq_of_parts _ _ (omega only (+ℤ_parts a b, +ℤ_parts b a))
+
+pub +ℤ_assoc : (a b c : ℤ) → (a +ℤ b) +ℤ c ≡ a +ℤ (b +ℤ c)
++ℤ_assoc a b c =
+    eq_of_parts _ _
+      (omega only (+ℤ_parts a b, +ℤ_parts (a +ℤ b) c, +ℤ_parts b c, +ℤ_parts a (b +ℤ c)))
+
+pub zero-+ℤ : (a : ℤ) → pos 0 +ℤ a ≡ a
+zero-+ℤ a = eq_of_parts _ _ (omega only (+ℤ_parts (pos 0) a))
+
+pub +ℤ-zero : (a : ℤ) → a +ℤ pos 0 ≡ a
++ℤ-zero a = +ℤ_comm a (pos 0) ∙ zero-+ℤ a
+
+pub -ℤ_self : (a : ℤ) → a -ℤ a ≡ pos 0
+-ℤ_self a =
+    eq_of_parts _ _ (omega only (+ℤ_parts a (neg_ℤ a), positive_part-neg a, negative_part-neg a))
+
+pub neg_ℤ-+ℤ : (a b : ℤ) → neg_ℤ (a +ℤ b) ≡ neg_ℤ a +ℤ neg_ℤ b
+neg_ℤ-+ℤ a b = eq_of_parts _ _ (
+    omega only (+ℤ_parts a b, +ℤ_parts (neg_ℤ a) (neg_ℤ b), positive_part-neg a,
+      negative_part-neg a, positive_part-neg b, negative_part-neg b, positive_part-neg (a +ℤ b),
+      negative_part-neg (a +ℤ b)))
+
+pub add-sub-cancel : (a b : ℤ) → (a -ℤ b) +ℤ b ≡ a
+add-sub-cancel a b =
+    eq_of_parts _ _ (
+      omega only (+ℤ_parts a (neg_ℤ b), +ℤ_parts (a -ℤ b) b, positive_part-neg b, negative_part-neg b))
+
+pub sub-add-swap : (a b c d : ℤ) → (a +ℤ b) -ℤ c +ℤ d ≡ a +ℤ ((b -ℤ c) +ℤ d)
+sub-add-swap a b c d =
+    eq_of_parts _ _ (
+      omega only (
+        +ℤ_parts a b, +ℤ_parts (a +ℤ b) (neg_ℤ c), +ℤ_parts ((a +ℤ b) -ℤ c) d,
+        +ℤ_parts b (neg_ℤ c), +ℤ_parts (b -ℤ c) d, +ℤ_parts a ((b -ℤ c) +ℤ d),
+        positive_part-neg c, negative_part-neg c))
+
+-- Exact sum of a list of integers.
+abbrev pub sum_z : List ℤ → ℤ
+sum_z [] = pos 0
+sum_z (x ∷ xs) = x +ℤ sum_z xs
+
+pub sum_z-append : (xs ys : List ℤ) → sum_z (xs ++ ys) ≡ sum_z xs +ℤ sum_z ys
+sum_z-append [] ys = sym (zero-+ℤ (sum_z ys))
+sum_z-append (x ∷ xs) ys =
+    ap (λ s. x +ℤ s) (sum_z-append xs ys) ∙ sym (+ℤ_assoc x (sum_z xs) (sum_z ys))
+
+pub sum_z-snoc : (xs : List ℤ) (x : ℤ) → sum_z (xs ++ [ x ]) ≡ sum_z xs +ℤ x
+sum_z-snoc xs x =
+    sum_z-append xs [ x ] ∙ ap (λ s. sum_z xs +ℤ s) (+ℤ-zero x)
+
+-- Updating element `i` from `old` to `v` changes `sum_z` by `v - old`.
+pub sum_z-set : (xs : List ℤ) (i : ℕ) (v : ℤ)
+    → i < length xs
+    → sum_z (set xs i v) ≡ sum_z xs -ℤ get_or xs i (pos 0) +ℤ v
+sum_z-set [] _ _ lt = absurd omega
+sum_z-set (x ∷ xs) zero v _ =
+    eq_of_parts _ _ (
+      omega only (
+        +ℤ_parts v (sum_z xs), +ℤ_parts x (sum_z xs),
+        +ℤ_parts (x +ℤ sum_z xs) (neg_ℤ x), +ℤ_parts ((x +ℤ sum_z xs) -ℤ x) v,
+        positive_part-neg x, negative_part-neg x))
+sum_z-set (x ∷ xs) (suc i) v lt =
+    let ih = sum_z-set xs i v omega in
+    ap (λ s. x +ℤ s) ih ∙ sym (sub-add-swap x (sum_z xs) (get_or xs i (pos 0)) v)
+
+-- Special case used directly in Hamilton apportionment remainder loops:
+-- incrementing element `i` by +1 increases `sum_z` by exactly +1.
+pub sum_z-inc_at : (xs : List ℤ) (i : ℕ)
+    → i < length xs
+    → sum_z (set xs i (get_or xs i (pos 0) +ℤ pos 1)) ≡ sum_z xs +ℤ pos 1
+sum_z-inc_at xs i lt =
+    let step = sum_z-set xs i (get_or xs i (pos 0) +ℤ pos 1) lt in
+    step ∙ eq_of_parts _ _ (
+      let old = get_or xs i (pos 0) in
+      omega only (
+        +ℤ_parts (sum_z xs) (neg_ℤ old),
+        +ℤ_parts (sum_z xs -ℤ old) (old +ℤ pos 1),
+        +ℤ_parts old (pos 1),
+        +ℤ_parts (sum_z xs) (pos 1),
+        positive_part-neg old, negative_part-neg old))
+
+-- Negating every element negates the sum.
+pub sum_z-map_neg : (xs : List ℤ) → sum_z (map neg_ℤ xs) ≡ neg_ℤ (sum_z xs)
+sum_z-map_neg [] = refl
+sum_z-map_neg (x ∷ xs) =
+    ap (λ s. neg_ℤ x +ℤ s) (sum_z-map_neg xs) ∙ sym (neg_ℤ-+ℤ x (sum_z xs))
+
+-- Permutation invariance: reordering any list of postings, shares, or balances preserves its sum.
+pub sum_z-permᴰ : {xs ys : List ℤ} → Permᴰ xs ys → sum_z xs ≡ sum_z ys
+sum_z-permᴰ Permᴰ.nil = refl
+sum_z-permᴰ (Permᴰ.cons {a} {b} {l₁} {l₂} eq p) =
+    ap (λ x. x +ℤ sum_z l₁) eq ∙ ap (λ s. b +ℤ s) (sum_z-permᴰ p)
+sum_z-permᴰ (Permᴰ.swap {a} {b} {a'} {b'} {l} eq1 eq2) =
+    sym (+ℤ_assoc a b (sum_z l))
+    ∙ ap (λ s. s +ℤ sum_z l) (+ℤ_comm a b)
+    ∙ +ℤ_assoc b a (sum_z l)
+    ∙ ap (λ x. x +ℤ (a +ℤ sum_z l)) eq2
+    ∙ ap (λ y. a' +ℤ (y +ℤ sum_z l)) eq1
+sum_z-permᴰ (Permᴰ.trans p q) = sum_z-permᴰ p ∙ sum_z-permᴰ q
+
+ℤ-set : IsSet ℤ
+ℤ-set = hlevel
+
+pub sum_z-perm : {xs ys : List ℤ} → Perm xs ys → sum_z xs ≡ sum_z ys
+sum_z-perm p = ∥∥₁_elim p (ℤ-set _ _) sum_z-permᴰ

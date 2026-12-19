@@ -1,0 +1,74 @@
+-- Copyright 2026 rattle-fin contributors
+-- SPDX-License-Identifier: Apache-2.0
+
+-- Mathematical specifications and proved double-entry conservation theorems for ledgers.
+
+from Prim.Native.Nat use ℕ
+from Rattle.fin_money.specs.Sums use +ℤ-zero, +ℤ_assoc, -ℤ_self, zero-+ℤ
+from RattleIntegers.Integer use neg_ℤ, pos, ℤ, ◌+ℤ◌
+from native.Bool use eqb
+from std.Bool use cond
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- A normalized posting: (account_id, currency_id, amount_in_common_scale)
+abbrev pub PostingVal : Type 0
+PostingVal = ℕ × ℕ × ℤ
+
+-- Exact sum of postings for a given currency `cur`.
+abbrev pub currency_sum : ℕ → List PostingVal → ℤ
+currency_sum _ [] = pos 0
+currency_sum cur (p ∷ ps) =
+    cond (eqb p.1 cur) p.2 (pos 0) +ℤ currency_sum cur ps
+
+-- Double-entry balance invariant: for EVERY currency `cur`, the sum of postings is exactly 0.
+abbrev pub IsBalanced : List PostingVal → Type 0
+IsBalanced ps = (cur : ℕ) → currency_sum cur ps ≡ pos 0
+
+-- Currency sums distribute over list concatenation.
+pub currency_sum-append : (cur : ℕ) (xs ys : List PostingVal)
+    → currency_sum cur (xs ++ ys) ≡ currency_sum cur xs +ℤ currency_sum cur ys
+currency_sum-append cur [] ys = sym (zero-+ℤ (currency_sum cur ys))
+currency_sum-append cur (p ∷ xs) ys =
+    ap (λ s. cond (eqb p.1 cur) p.2 (pos 0) +ℤ s) (currency_sum-append cur xs ys)
+    ∙ sym (+ℤ_assoc (cond (eqb p.1 cur) p.2 (pos 0)) (currency_sum cur xs) (currency_sum cur ys))
+
+pub currency_sum-snoc : (cur : ℕ) (xs : List PostingVal) (p : PostingVal)
+    → currency_sum cur (xs ++ [ p ]) ≡ currency_sum cur xs +ℤ cond (eqb p.1 cur) p.2 (pos 0)
+currency_sum-snoc cur xs p =
+    currency_sum-append cur xs [ p ]
+    ∙ ap (λ s. currency_sum cur xs +ℤ s) (+ℤ-zero (cond (eqb p.1 cur) p.2 (pos 0)))
+
+-- Empty ledger is balanced.
+pub empty_balanced : IsBalanced []
+empty_balanced _ = refl
+
+-- THEOREM (Fundamental Accounting Equation Preservation):
+-- Appending a balanced transaction to a balanced ledger yields a balanced ledger.
+pub balanced_append : (ledger tx : List PostingVal)
+    → IsBalanced ledger
+    → IsBalanced tx
+    → IsBalanced (ledger ++ tx)
+balanced_append ledger tx h_l h_t cur =
+    currency_sum-append cur ledger tx
+    ∙ ap (λ s. s +ℤ currency_sum cur tx) (h_l cur)
+    ∙ ap (λ s. pos 0 +ℤ s) (h_t cur)
+
+-- THEOREM (Exact Residual Interpolation):
+-- If all existing postings have zero sum for every currency != `cur`, appending a single
+-- posting with amount `-currency_sum cur ps` balances the transaction for ALL currencies.
+pub interpolate_balances : (ps : List PostingVal) (acct cur : ℕ)
+    → ((c : ℕ) → eqb cur c ≡ std.Bool.false → currency_sum c ps ≡ pos 0)
+    → IsBalanced (ps ++ [ (acct, cur, neg_ℤ (currency_sum cur ps)) ])
+interpolate_balances ps acct cur others c =
+    currency_sum-snoc c ps (acct, cur, neg_ℤ (currency_sum cur ps))
+    ∙ go (eqb cur c) refl
+  where
+    go : (b : std.Bool.Bool) → eqb cur c ≡ b
+        → currency_sum c ps +ℤ cond b (neg_ℤ (currency_sum cur ps)) (pos 0) ≡ pos 0
+    go std.Bool.true eq_cur =
+        let same : cur ≡ c = grind only (eq_cur) in
+        ap (λ x. currency_sum c ps +ℤ neg_ℤ (currency_sum x ps)) same
+        ∙ -ℤ_self (currency_sum c ps)
+    go std.Bool.false neq_cur =
+        ap (λ s. s +ℤ pos 0) (others c neq_cur)

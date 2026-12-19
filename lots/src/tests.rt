@@ -1,0 +1,290 @@
+// Copyright 2026 rattle-fin contributors
+// SPDX-License-Identifier: Apache-2.0
+
+use super::*;
+use fin_money::{FinError, RoundingMode};
+
+#[test]
+fn lot_new_rejects_zero_units() {
+    let result = Lot::new(0, 1000, 1, 0, 2024, 0);
+    assert!(matches!(result, Err(FinError::NegativeQuantity)));
+}
+
+#[test]
+fn lot_new_rejects_negative_units() {
+    let result = Lot::new(-10, 1000, 1, 0, 2024, 0);
+    assert!(matches!(result, Err(FinError::NegativeQuantity)));
+}
+
+#[test]
+fn fifo_reduces_conserve_units_and_cost() {
+    let mut book = LotBook::new(1, 0);
+    let l1 = Lot::new(10, 1000, 1, 0, 2024, 0).unwrap();
+    let l2 = Lot::new(5, 1500, 1, 0, 2024, 1).unwrap();
+    assert!(book.add_lot(l1).is_ok());
+    assert!(book.add_lot(l2).is_ok());
+
+    let old_units = book.total_units().unwrap();
+    let old_cost = book.total_cost_basis().unwrap();
+    assert!(old_units == 15);
+    assert!(old_cost == 2500);
+
+    // Sell 7 units FIFO
+    let result = book.reduce(7, BookingMethod::Fifo, 0, RoundingMode::HalfUp);
+    assert!(result.is_ok());
+    let disposal = result.unwrap();
+
+    let new_units = book.total_units().unwrap();
+    let new_cost = book.total_cost_basis().unwrap();
+
+    // Conservation: new_units + sold == old_units
+    assert!(new_units.checked_add(disposal.units_sold) == Some(old_units));
+    // Conservation: new_cost + released == old_cost
+    assert!(new_cost.checked_add(disposal.cost_basis_released) == Some(old_cost));
+}
+
+#[test]
+fn lifo_reduces_conserve_units_and_cost() {
+    let mut book = LotBook::new(1, 0);
+    let l1 = Lot::new(10, 1000, 1, 0, 2024, 0).unwrap();
+    let l2 = Lot::new(5, 1500, 1, 0, 2024, 1).unwrap();
+    assert!(book.add_lot(l1).is_ok());
+    assert!(book.add_lot(l2).is_ok());
+
+    let old_units = book.total_units().unwrap();
+    let old_cost = book.total_cost_basis().unwrap();
+
+    // Sell 3 units LIFO
+    let result = book.reduce(3, BookingMethod::Lifo, 0, RoundingMode::HalfUp);
+    assert!(result.is_ok());
+    let disposal = result.unwrap();
+
+    let new_units = book.total_units().unwrap();
+    let new_cost = book.total_cost_basis().unwrap();
+
+    assert!(new_units.checked_add(disposal.units_sold) == Some(old_units));
+    assert!(new_cost.checked_add(disposal.cost_basis_released) == Some(old_cost));
+}
+
+#[test]
+fn hifo_reduces_conserve_units_and_cost() {
+    let mut book = LotBook::new(1, 0);
+    let l1 = Lot::new(10, 500, 1, 0, 2024, 0).unwrap();
+    let l2 = Lot::new(5, 1500, 1, 0, 2024, 1).unwrap();
+    assert!(book.add_lot(l1).is_ok());
+    assert!(book.add_lot(l2).is_ok());
+
+    let old_units = book.total_units().unwrap();
+    let old_cost = book.total_cost_basis().unwrap();
+
+    // Sell 4 units HIFO
+    let result = book.reduce(4, BookingMethod::Hifo, 0, RoundingMode::HalfUp);
+    assert!(result.is_ok());
+    let disposal = result.unwrap();
+
+    let new_units = book.total_units().unwrap();
+    let new_cost = book.total_cost_basis().unwrap();
+
+    assert!(new_units.checked_add(disposal.units_sold) == Some(old_units));
+    assert!(new_cost.checked_add(disposal.cost_basis_released) == Some(old_cost));
+}
+
+#[test]
+fn average_reduces_conserve_units_and_cost() {
+    let mut book = LotBook::new(1, 0);
+    let l1 = Lot::new(10, 1000, 1, 0, 2024, 0).unwrap();
+    let l2 = Lot::new(10, 2000, 1, 0, 2024, 1).unwrap();
+    assert!(book.add_lot(l1).is_ok());
+    assert!(book.add_lot(l2).is_ok());
+
+    let old_units = book.total_units().unwrap();
+    let old_cost = book.total_cost_basis().unwrap();
+
+    // Sell 5 units average
+    let result = book.reduce(5, BookingMethod::Average, 0, RoundingMode::HalfUp);
+    assert!(result.is_ok());
+    let disposal = result.unwrap();
+
+    let new_units = book.total_units().unwrap();
+    let new_cost = book.total_cost_basis().unwrap();
+
+    assert!(new_units.checked_add(disposal.units_sold) == Some(old_units));
+    assert!(new_cost.checked_add(disposal.cost_basis_released) == Some(old_cost));
+}
+
+#[test]
+fn strict_whole_lot_conserve() {
+    let mut book = LotBook::new(1, 0);
+    let l1 = Lot::new(10, 1000, 1, 0, 2024, 42).unwrap();
+    let l2 = Lot::new(5, 1500, 1, 0, 2024, 43).unwrap();
+    assert!(book.add_lot(l1).is_ok());
+    assert!(book.add_lot(l2).is_ok());
+
+    let old_units = book.total_units().unwrap();
+    let old_cost = book.total_cost_basis().unwrap();
+
+    // Sell entire lot with label 42 (10 units)
+    let result = book.reduce(10, BookingMethod::Strict, 42, RoundingMode::HalfUp);
+    assert!(result.is_ok());
+    let disposal = result.unwrap();
+
+    let new_units = book.total_units().unwrap();
+    let new_cost = book.total_cost_basis().unwrap();
+
+    assert!(new_units.checked_add(disposal.units_sold) == Some(old_units));
+    assert!(new_cost.checked_add(disposal.cost_basis_released) == Some(old_cost));
+    assert!(disposal.cost_basis_released == 1000);
+}
+
+#[test]
+fn strict_partial_lot_conserve() {
+    let mut book = LotBook::new(1, 0);
+    let l1 = Lot::new(10, 1000, 1, 0, 2024, 42).unwrap();
+    assert!(book.add_lot(l1).is_ok());
+
+    let old_units = book.total_units().unwrap();
+    let old_cost = book.total_cost_basis().unwrap();
+
+    // Sell 5 units from lot 42
+    let result = book.reduce(5, BookingMethod::Strict, 42, RoundingMode::HalfUp);
+    assert!(result.is_ok());
+    let disposal = result.unwrap();
+
+    let new_units = book.total_units().unwrap();
+    let new_cost = book.total_cost_basis().unwrap();
+
+    assert!(new_units.checked_add(disposal.units_sold) == Some(old_units));
+    assert!(new_cost.checked_add(disposal.cost_basis_released) == Some(old_cost));
+    assert!(disposal.cost_basis_released == 500);
+}
+
+#[test]
+fn merge_average_preserves_cost_100_500() {
+    let mut book = LotBook::new(1, 0);
+    let l1 = Lot::new(10, 1000, 1, 0, 2024, 0).unwrap();
+    let l2 = Lot::new(5, 750, 1, 0, 2024, 1).unwrap();
+    assert!(book.add_lot(l1).is_ok());
+    assert!(book.add_lot(l2).is_ok());
+
+    let old_cost = book.total_cost_basis().unwrap();
+    assert!(old_cost == 1750);
+
+    let result = book.merge_average(2025, 0);
+    assert!(result.is_ok());
+
+    let new_cost = book.total_cost_basis().unwrap();
+    // Zero drift: cost basis is conserved exactly
+    assert!(new_cost == 1750);
+}
+
+#[test]
+fn split_2_to_1_preserves_cost() {
+    let mut book = LotBook::new(1, 0);
+    let l1 = Lot::new(10, 1000, 1, 0, 2024, 0).unwrap();
+    assert!(book.add_lot(l1).is_ok());
+
+    let old_cost = book.total_cost_basis().unwrap();
+
+    // Apply 2:1 split
+    let result = book.apply_split(2, 1, RoundingMode::HalfUp);
+    assert!(result.is_ok());
+
+    let new_units = book.total_units().unwrap();
+    let new_cost = book.total_cost_basis().unwrap();
+
+    assert!(new_units == 20);
+    assert!(new_cost == 1000); // cost preserved
+}
+
+#[test]
+fn split_1_to_3_preserves_cost() {
+    let mut book = LotBook::new(1, 0);
+    let l1 = Lot::new(9, 900, 1, 0, 2024, 0).unwrap();
+    assert!(book.add_lot(l1).is_ok());
+
+    let old_cost = book.total_cost_basis().unwrap();
+
+    // Apply 1:3 reverse split
+    let result = book.apply_split(1, 3, RoundingMode::HalfUp);
+    assert!(result.is_ok());
+
+    let new_units = book.total_units().unwrap();
+    let new_cost = book.total_cost_basis().unwrap();
+
+    assert!(new_units == 3);
+    assert!(new_cost == 900); // cost preserved
+}
+
+#[test]
+fn zero_crossing_rejected() {
+    let mut book = LotBook::new(1, 0);
+    let l1 = Lot::new(10, 1000, 1, 0, 2024, 0).unwrap();
+    assert!(book.add_lot(l1).is_ok());
+
+    // Try to sell 15 when only 10 available
+    let result = book.reduce(15, BookingMethod::Fifo, 0, RoundingMode::HalfUp);
+    assert!(matches!(result, Err(FinError::InsufficientUnits)));
+}
+
+#[test]
+fn multi_asset_inventory_operations() {
+    let mut inv = Inventory::new();
+    assert!(inv.is_empty());
+
+    // Add lot for asset 1
+    let l1 = Lot::new(10, 1000, 1, 0, 2024, 0).unwrap();
+    let r1 = inv.add_lot(l1);
+    assert!(r1.is_ok());
+
+    // Add lot for asset 2
+    let l2 = Lot::new(5, 500, 2, 0, 2024, 1).unwrap();
+    let r2 = inv.add_lot(l2);
+    assert!(r2.is_ok());
+
+    // Add naked position
+    let r3 = inv.add_naked(3, 200);
+    assert!(r3.is_ok());
+
+    assert!(!inv.is_empty());
+
+    // Query totals
+    let t1 = inv.total_units_of(1);
+    assert!(t1.is_ok());
+    assert!(t1.unwrap() == 10);
+
+    let t2 = inv.total_units_of(2);
+    assert!(t2.is_ok());
+    assert!(t2.unwrap() == 5);
+
+    let t3 = inv.total_units_of(3);
+    assert!(t3.is_ok());
+    assert!(t3.unwrap() == 200);
+
+    let c1 = inv.total_cost_of(1, 0);
+    assert!(c1.is_ok());
+    assert!(c1.unwrap() == 1000);
+
+    let c2 = inv.total_cost_of(2, 0);
+    assert!(c2.is_ok());
+    assert!(c2.unwrap() == 500);
+
+    // Reduce from asset 1
+    let r4 = inv.reduce_lot(1, 0, 3, BookingMethod::Fifo, 0, RoundingMode::HalfUp);
+    assert!(r4.is_ok());
+
+    let t1_after = inv.total_units_of(1);
+    assert!(t1_after.is_ok());
+    assert!(t1_after.unwrap() == 7);
+
+    // Merge all averages
+    let r5 = inv.merge_average_all(2025);
+    assert!(r5.is_ok());
+
+    // Apply split to asset 2
+    let r6 = inv.apply_split_asset(2, 2, 1, RoundingMode::HalfUp);
+    assert!(r6.is_ok());
+
+    let t2_split = inv.total_units_of(2);
+    assert!(t2_split.is_ok());
+    assert!(t2_split.unwrap() == 10);
+}

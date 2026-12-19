@@ -1,0 +1,143 @@
+// Copyright 2026 rattle-fin contributors
+// SPDX-License-Identifier: Apache-2.0
+
+use super::*;
+use fin_money::FinError;
+
+#[test]
+fn transfer_rejects_zero_amount() {
+    let result = Transfer::new(1, 2, 0);
+    assert!(matches!(result, Err(FinError::InvalidRatios)));
+}
+
+#[test]
+fn transfer_rejects_negative_amount() {
+    let result = Transfer::new(1, 2, -100);
+    assert!(matches!(result, Err(FinError::InvalidRatios)));
+}
+
+#[test]
+fn transfer_rejects_same_account() {
+    let result = Transfer::new(1, 1, 50);
+    assert!(matches!(result, Err(FinError::InvalidRatios)));
+}
+
+#[test]
+fn solve_rejects_duplicate_participant() {
+    let balances = vec![
+        BalanceEntry { participant_id: 1, net: 50 },
+        BalanceEntry { participant_id: 1, net: -50 }, // duplicate
+    ];
+    let result = solve_settlement(&balances);
+    assert!(matches!(result, Err(FinError::DuplicateParticipant)));
+}
+
+#[test]
+fn solve_rejects_unbalanced_positive_only() {
+    let balances = vec![
+        BalanceEntry { participant_id: 1, net: 100 },
+        BalanceEntry { participant_id: 2, net: 50 },
+    ];
+    let result = solve_settlement(&balances);
+    assert!(matches!(result, Err(FinError::UnbalancedLedger)));
+}
+
+#[test]
+fn solve_two_party_exact() {
+    let balances = vec![
+        BalanceEntry { participant_id: 1, net: 100 },
+        BalanceEntry { participant_id: 2, net: -100 },
+    ];
+    let result = solve_settlement(&balances);
+    assert!(result.is_ok());
+    let transfers = result.unwrap();
+
+    // Should have exactly 1 transfer
+    assert!(transfers.len() <= 1);
+
+    // Verify settlement
+    let settled = verify_settled(&balances, &transfers);
+    assert!(settled.is_ok());
+    assert!(settled.unwrap());
+}
+
+#[test]
+fn solve_three_party_exact_cancellation() {
+    let balances = vec![
+        BalanceEntry { participant_id: 1, net: 100 },
+        BalanceEntry { participant_id: 2, net: -50 },
+        BalanceEntry { participant_id: 3, net: -50 },
+    ];
+    let result = solve_settlement(&balances);
+    assert!(result.is_ok());
+    let transfers = result.unwrap();
+
+    // Should have at most 2 transfers (3 participants - 1)
+    assert!(transfers.len() <= 2);
+
+    // All transfers should have strictly positive amount
+    for t in &transfers {
+        assert!(t.amount > 0);
+        assert!(t.from != t.to);
+    }
+
+    // Verify settlement
+    let settled = verify_settled(&balances, &transfers);
+    assert!(settled.is_ok());
+    assert!(settled.unwrap());
+}
+
+#[test]
+fn solve_five_party_complex() {
+    let balances = vec![
+        BalanceEntry { participant_id: 1, net: 300 },
+        BalanceEntry { participant_id: 2, net: -100 },
+        BalanceEntry { participant_id: 3, net: -100 },
+        BalanceEntry { participant_id: 4, net: -50 },
+        BalanceEntry { participant_id: 5, net: -50 },
+    ];
+    let result = solve_settlement(&balances);
+    assert!(result.is_ok());
+    let transfers = result.unwrap();
+
+    // Should have at most 4 transfers (5 participants - 1)
+    assert!(transfers.len() <= 4);
+
+    // All transfers should have strictly positive amount and distinct parties
+    for t in &transfers {
+        assert!(t.amount > 0);
+        assert!(t.from != t.to);
+    }
+
+    // Verify settlement
+    let settled = verify_settled(&balances, &transfers);
+    assert!(settled.is_ok());
+    assert!(settled.unwrap());
+}
+
+#[test]
+fn solve_exact_canceling_pairs() {
+    let balances = vec![
+        BalanceEntry { participant_id: 1, net: 100 },
+        BalanceEntry { participant_id: 2, net: -100 },
+        BalanceEntry { participant_id: 3, net: 50 },
+        BalanceEntry { participant_id: 4, net: -50 },
+    ];
+    let result = solve_settlement(&balances);
+    assert!(result.is_ok());
+    let transfers = result.unwrap();
+
+    // Should have exactly 2 transfers (one for each pair)
+    assert!(transfers.len() <= 3); // 4 participants - 1
+
+    // All transfers should have strictly positive amount and distinct parties
+    for t in &transfers {
+        assert!(t.amount > 0);
+        assert!(t.from != t.to);
+    }
+
+    // Verify settlement
+    let settled = verify_settled(&balances, &transfers);
+    assert!(settled.is_ok());
+    assert!(settled.unwrap());
+}

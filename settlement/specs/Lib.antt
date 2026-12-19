@@ -1,0 +1,92 @@
+-- Copyright 2026 rattle-fin contributors
+-- SPDX-License-Identifier: Apache-2.0
+
+-- Mathematical specifications and proved balance-conservation theorems for debt settlement.
+
+from Prim.Native.Nat use ℕ
+from Rattle.fin_money.specs.Sums use +ℤ-zero, +ℤ_assoc, -ℤ_self, zero-+ℤ
+from RattleIntegers.Integer use neg_ℤ, pos, ℤ, ◌+ℤ◌, ◌-ℤ◌, ◌<ℤ◌
+from RattleIntegers.Proofs.Integer use eq_of_parts, integers
+from native.Bool use eqb
+from std.Bool use cond
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use ◌≢◌
+from std.Path use ap, sym, ◌∙◌, ◌≡◌
+
+-- A participant's net balance: positive = owed money (creditor), negative = owes money (debtor).
+abbrev pub BalVal : Type 0
+BalVal = ℕ × ℤ
+
+-- A reimbursement transfer: (from_debtor, to_creditor, positive_amount).
+abbrev pub XferVal : Type 0
+XferVal = ℕ × ℕ × ℤ
+
+-- Sum of all participants' net balances (must be 0 for a valid group ledger).
+abbrev pub balance_sum : List BalVal → ℤ
+balance_sum [] = pos 0
+balance_sum (b ∷ bs) = b.1 +ℤ balance_sum bs
+
+-- Every transfer in a settlement has strictly positive amount and distinct endpoints.
+abbrev pub AllValidTransfers : List XferVal → Type 0
+AllValidTransfers [] = Unit {0}
+AllValidTransfers (t ∷ ts) = (pos 0 <ℤ t.2) × (t.0 ≢ t.1) × AllValidTransfers ts
+
+-- Net effect of a single transfer `t = (from, to, amt)` on participant `p`:
+-- Paying (`from == p`) adds `+amt` to `p`'s balance (moving negative debt toward 0);
+-- Receiving (`to == p`) adds `-amt` to `p`'s balance (moving positive credit toward 0).
+abbrev pub xfer_effect_one : ℕ → XferVal → ℤ
+xfer_effect_one p t =
+    cond (eqb t.0 p) t.2 (pos 0) +ℤ cond (eqb t.1 p) (neg_ℤ t.2) (pos 0)
+
+-- Cumulative effect of a list of transfers on participant `p`.
+abbrev pub xfer_effect : ℕ → List XferVal → ℤ
+xfer_effect _ [] = pos 0
+xfer_effect p (t ∷ ts) = xfer_effect_one p t +ℤ xfer_effect p ts
+
+pub xfer_effect-append : (p : ℕ) (xs ys : List XferVal)
+    → xfer_effect p (xs ++ ys) ≡ xfer_effect p xs +ℤ xfer_effect p ys
+xfer_effect-append p [] ys = sym (zero-+ℤ (xfer_effect p ys))
+xfer_effect-append p (t ∷ xs) ys =
+    ap (λ s. xfer_effect_one p t +ℤ s) (xfer_effect-append p xs ys)
+    ∙ sym (+ℤ_assoc (xfer_effect_one p t) (xfer_effect p xs) (xfer_effect p ys))
+
+pub xfer_effect-snoc : (p : ℕ) (xs : List XferVal) (t : XferVal)
+    → xfer_effect p (xs ++ [ t ]) ≡ xfer_effect p xs +ℤ xfer_effect_one p t
+xfer_effect-snoc p xs t =
+    xfer_effect-append p xs [ t ]
+    ∙ ap (λ s. xfer_effect p xs +ℤ s) (+ℤ-zero (xfer_effect_one p t))
+
+-- THEOREM 1 (Self-Transfer Neutrality):
+-- Any transfer from `from` to `to` has zero aggregate effect across {from, to}.
+pub single_xfer_zero_sum : (from to : ℕ) (amt : ℤ)
+    → from ≢ to
+    → xfer_effect_one from (from, to, amt) +ℤ xfer_effect_one to (from, to, amt) ≡ pos 0
+single_xfer_zero_sum from to amt neq =
+    let e_ff : eqb from from ≡ std.Bool.true = grind in
+    let e_tt : eqb to to ≡ std.Bool.true = grind in
+    let e_tf : eqb to from ≡ std.Bool.false = grind only (neq) in
+    let e_ft : eqb from to ≡ std.Bool.false = grind only (neq) in
+    let lhs : xfer_effect_one from (from, to, amt) ≡ amt =
+      grind_qf only (e_ff, e_tf) ∙ +ℤ-zero amt in
+    let rhs : xfer_effect_one to (from, to, amt) ≡ neg_ℤ amt =
+      grind_qf only (e_ft, e_tt) ∙ zero-+ℤ (neg_ℤ amt) in
+    ap (λ x. x +ℤ xfer_effect_one to (from, to, amt)) lhs
+    ∙ ap (λ y. amt +ℤ y) rhs
+    ∙ -ℤ_self amt
+
+-- THEOREM 2 (Settlement Step Conservation):
+-- Reducing creditor balance `c` by `k` and raising debtor balance `d` by `k` leaves `c + d` unchanged.
+pub settlement_step_preserves_sum : (c d k : ℤ) → (c -ℤ k) +ℤ (d +ℤ k) ≡ c +ℤ d
+settlement_step_preserves_sum c d k =
+    eq_of_parts _ _ (omega integers)
+
+-- THEOREM 3 (Validity Composition):
+-- Appending a valid transfer to a valid transfer list keeps every transfer strictly positive.
+pub valid_transfers_snoc : (ts : List XferVal) (t : XferVal)
+    → AllValidTransfers ts
+    → pos 0 <ℤ t.2
+    → t.0 ≢ t.1
+    → AllValidTransfers (ts ++ [ t ])
+valid_transfers_snoc [] t _ pos_t neq_t = (pos_t, neq_t, tt)
+valid_transfers_snoc (x ∷ xs) t h pos_t neq_t =
+    (h.0, h.1, valid_transfers_snoc xs t h.2 pos_t neq_t)

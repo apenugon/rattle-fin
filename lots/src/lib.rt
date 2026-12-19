@@ -1,0 +1,676 @@
+// Copyright 2026 rattle-fin contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! Formally verified investment lot & cost-basis accounting engine (FIFO, LIFO, HIFO, STRICT, AVERAGE).
+//!
+//! Stores exact `total_cost` per lot (never rounded unit-cost approximations) so that:
+//! - Partial lot reductions conserve BOTH total units and total cost basis to the exact minor unit
+//! - Stock splits & reverse splits preserve total cost basis identically (`sum(after) == sum(before)`)
+//! - Crossing-zero reductions are rejected cleanly instead of silently corrupting cost basis
+//! - Average-cost pooling conserves exact total cost basis (eliminating Beancount's AVERAGE rounding drift)
+
+#![targets("x86_64-linux")]
+
+#[cfg(test)]
+mod tests;
+
+use fin_money::{FinError, RoundingMode, div_round};
+
+ghost { from Rattle.fin_lots.specs use LotVal, total_cost, total_units };
+ghost { from RattleIntegers.Integer use pos };
+
+/// Lot matching / booking method.
+#[derive(Copy, Clone, PartialEq, Eq, Debug)]
+pub enum BookingMethod {
+    Fifo,
+    Lifo,
+    Hifo,
+    Average,
+    Strict,
+}
+
+/// A single inventory lot with strictly positive `units` and exact `total_cost` basis.
+#[derive(Copy, Clone, PartialEq, Eq, Debug)]
+pub struct Lot {
+    pub units: i128,
+    pub total_cost: i128,
+    pub asset_id: u32,
+    pub cost_currency_id: u32,
+    pub date: u32,
+    pub label: u32,
+    ghost positive_units: { pos 0 <ℤ units },
+}
+
+impl Lot {
+    #[total]
+    pub fn new(
+        units: i128,
+        total_cost: i128,
+        asset_id: u32,
+        cost_currency_id: u32,
+        date: u32,
+        label: u32,
+    ) -> Result<Lot, FinError> {
+        if units <= 0 {
+            return Err(FinError::NegativeQuantity);
+        }
+        Ok(Lot { units, total_cost, asset_id, cost_currency_id, date, label })
+    }
+}
+
+/// Result of a verified lot reduction (sale / disposal).
+#[derive(Copy, Clone, PartialEq, Eq, Debug)]
+pub struct RealizedDisposal {
+    pub units_sold: i128,
+    pub cost_basis_released: i128,
+    pub lots_consumed: usize,
+}
+
+/// Verified lot book for a single `(asset_id, cost_currency_id)` inventory.
+#[derive(Drop, Clone, PartialEq, Eq, Debug)]
+pub struct LotBook {
+    pub asset_id: u32,
+    pub cost_currency_id: u32,
+    lots: Vec<Lot>,
+}
+
+impl LotBook {
+    #[total]
+    pub fn new(asset_id: u32, cost_currency_id: u32) -> LotBook {
+        LotBook { asset_id, cost_currency_id, lots: Vec::new() }
+    }
+
+    #[total]
+    pub fn lots(&self) -> &[Lot] {
+        self.lots.as_slice()
+    }
+
+    #[total]
+    pub fn len(&self) -> usize {
+        self.lots.len()
+    }
+
+    /// Add a newly acquired lot (must match asset and cost currency, `units > 0`).
+    #[total]
+    pub fn add_lot(&mut self, lot: Lot) -> Result<(), FinError> {
+        if lot.asset_id != self.asset_id || lot.cost_currency_id != self.cost_currency_id {
+            return Err(FinError::CurrencyMismatch);
+        }
+        // Check that aggregate units & cost basis remain within i128.
+        let u = match self.total_units() {
+            Ok(v) => v,
+            Err(e) => return Err(e),
+        };
+        let c = match self.total_cost_basis() {
+            Ok(v) => v,
+            Err(e) => return Err(e),
+        };
+        if u.checked_add(lot.units).is_none() || c.checked_add(lot.total_cost).is_none() {
+            return Err(FinError::Overflow);
+        }
+        self.lots.push(lot);
+        Ok(())
+    }
+
+    /// Exact total units across all lots in this book.
+    #[total]
+    pub fn total_units(&self) -> Result<i128, FinError> {
+        let mut acc: i128 = 0;
+        let mut i: usize = 0;
+        'sum_u: while i < self.lots.len() {
+            match acc.checked_add(self.lots[i].units) {
+                Some(next) => acc = next,
+                None => return Err(FinError::Overflow),
+            }
+            i += 1;
+        }
+        Ok(acc)
+    }
+
+    /// Exact total cost basis across all lots in this book.
+    #[total]
+    pub fn total_cost_basis(&self) -> Result<i128, FinError> {
+        let mut acc: i128 = 0;
+        let mut i: usize = 0;
+        'sum_c: while i < self.lots.len() {
+            match acc.checked_add(self.lots[i].total_cost) {
+                Some(next) => acc = next,
+                None => return Err(FinError::Overflow),
+            }
+            i += 1;
+        }
+        Ok(acc)
+    }
+
+    /// Pool all existing lots into a single exact average-cost lot without losing a single cent
+    /// of total cost basis! (Unlike Beancount's `Inventory.average()` which rounds per-unit cost
+    /// and leaks total cost basis.)
+    #[total]
+    pub fn merge_average(&mut self, date: u32, label: u32) -> Result<(), FinError> {
+        if self.lots.is_empty() {
+            return Ok(());
+        }
+        let u = match self.total_units() {
+            Ok(v) => v,
+            Err(e) => return Err(e),
+        };
+        let c = match self.total_cost_basis() {
+            Ok(v) => v,
+            Err(e) => return Err(e),
+        };
+        if u <= 0 {
+            return Err(FinError::NegativeQuantity);
+        }
+        let merged = Lot {
+            units: u,
+            total_cost: c,
+            asset_id: self.asset_id,
+            cost_currency_id: self.cost_currency_id,
+            date,
+            label,
+        };
+        let mut next: Vec<Lot> = Vec::new();
+        next.push(merged);
+        self.lots = next;
+        Ok(())
+    }
+
+    /// Apply a stock split or reverse split `(num / den)` to all lots while preserving
+    /// EVERY lot's exact `total_cost` identically (`total_cost_basis(after) == total_cost_basis(before)`).
+    #[total]
+    pub fn apply_split(&mut self, num: i128, den: i128, mode: RoundingMode) -> Result<(), FinError> {
+        if num <= 0 || den <= 0 {
+            return Err(FinError::InvalidSplitRatio);
+        }
+        let mut updated: Vec<Lot> = Vec::new();
+        let mut i: usize = 0;
+        'split_loop: while i < self.lots.len() {
+            let l = self.lots[i];
+            let Some(scaled_num) = l.units.checked_mul(num) else {
+                return Err(FinError::Overflow);
+            };
+            let new_units = match div_round(scaled_num, den, mode) {
+                Ok(v) => v,
+                Err(e) => return Err(e),
+            };
+            if new_units <= 0 {
+                return Err(FinError::NegativeQuantity);
+            }
+            updated.push(Lot {
+                units: new_units,
+                total_cost: l.total_cost,
+                asset_id: l.asset_id,
+                cost_currency_id: l.cost_currency_id,
+                date: l.date,
+                label: l.label,
+            });
+            i += 1;
+        }
+        self.lots = updated;
+        Ok(())
+    }
+
+    /// Reduce `sell_units` from the lot book using `method`.
+    ///
+    /// Guarantees:
+    /// - Rejects `sell_units <= 0` (`FinError::NegativeQuantity`)
+    /// - Rejects crossing-zero reductions (`sell_units > total_units`) with `FinError::InsufficientUnits`
+    /// - STRICT requires exactly 1 matching lot (`match_label`, or 1 lot total if `match_label == 0`)
+    /// - Conserves BOTH total units (`new_units + sell_units == old_units`) and
+    ///   total cost basis (`new_cost + realized.cost_basis_released == old_cost`) to the exact penny!
+    #[total]
+    pub fn reduce(
+        &mut self,
+        sell_units: i128,
+        method: BookingMethod,
+        match_label: u32,
+        mode: RoundingMode,
+    ) -> Result<RealizedDisposal, FinError> {
+        if sell_units <= 0 {
+            return Err(FinError::NegativeQuantity);
+        }
+        let avail = match self.total_units() {
+            Ok(v) => v,
+            Err(e) => return Err(e),
+        };
+        if sell_units > avail {
+            return Err(FinError::InsufficientUnits);
+        }
+
+        // Work on a staged clone so any error leaves `self` untouched.
+        let mut staged = self.lots.clone();
+
+        if matches!(method, BookingMethod::Average) {
+            let total_c = match self.total_cost_basis() {
+                Ok(v) => v,
+                Err(e) => return Err(e),
+            };
+            let released = match proportion_cost(total_c, sell_units, avail, mode) {
+                Ok(v) => v,
+                Err(e) => return Err(e),
+            };
+            let rem_units = avail - sell_units;
+            let Some(rem_cost) = total_c.checked_sub(released) else {
+                return Err(FinError::Overflow);
+            };
+            let consumed = staged.len();
+            let mut next: Vec<Lot> = Vec::new();
+            if rem_units > 0 {
+                let first_date = if !staged.is_empty() { staged[0].date } else { 0 };
+                next.push(Lot {
+                    units: rem_units,
+                    total_cost: rem_cost,
+                    asset_id: self.asset_id,
+                    cost_currency_id: self.cost_currency_id,
+                    date: first_date,
+                    label: 0,
+                });
+            }
+            self.lots = next;
+            return Ok(RealizedDisposal {
+                units_sold: sell_units,
+                cost_basis_released: released,
+                lots_consumed: consumed,
+            });
+        }
+
+        if matches!(method, BookingMethod::Strict) {
+            let mut found_idx: Option<usize> = None;
+            let mut matches: usize = 0;
+            let mut i: usize = 0;
+            'strict_scan: while i < staged.len() {
+                if match_label == 0 || staged[i].label == match_label {
+                    found_idx = Some(i);
+                    matches += 1;
+                }
+                i += 1;
+            }
+            if matches != 1 {
+                return Err(FinError::NoMatchingLot);
+            }
+            let Some(idx) = found_idx else {
+                return Err(FinError::NoMatchingLot);
+            };
+            let target = staged[idx];
+            if sell_units > target.units {
+                return Err(FinError::InsufficientUnits);
+            }
+            let released = if sell_units == target.units {
+                target.total_cost
+            } else {
+                match proportion_cost(target.total_cost, sell_units, target.units, mode) {
+                    Ok(v) => v,
+                    Err(e) => return Err(e),
+                }
+            };
+            let Some(rem_cost) = target.total_cost.checked_sub(released) else {
+                return Err(FinError::Overflow);
+            };
+            let rem_units = target.units - sell_units;
+            let mut next: Vec<Lot> = Vec::new();
+            let mut k: usize = 0;
+            'strict_rebuild: while k < staged.len() {
+                if k == idx {
+                    if rem_units > 0 {
+                        next.push(Lot {
+                            units: rem_units,
+                            total_cost: rem_cost,
+                            asset_id: target.asset_id,
+                            cost_currency_id: target.cost_currency_id,
+                            date: target.date,
+                            label: target.label,
+                        });
+                    }
+                } else {
+                    next.push(staged[k]);
+                }
+                k += 1;
+            }
+            self.lots = next;
+            return Ok(RealizedDisposal {
+                units_sold: sell_units,
+                cost_basis_released: released,
+                lots_consumed: 1,
+            });
+        }
+
+        // FIFO / LIFO / HIFO iterative consumption
+        let mut to_sell = sell_units;
+        let mut total_released: i128 = 0;
+        let mut consumed: usize = 0;
+        let max_steps = staged.len();
+        let mut step: usize = 0;
+
+        'consume: while to_sell > 0 && !staged.is_empty() && step <= max_steps {
+            let pick = pick_lot_index(staged.as_slice(), method);
+            let lot = staged[pick];
+            if lot.units <= to_sell {
+                // Consume whole lot
+                match total_released.checked_add(lot.total_cost) {
+                    Some(next_rel) => total_released = next_rel,
+                    None => return Err(FinError::Overflow),
+                }
+                to_sell -= lot.units;
+                consumed += 1;
+                // Remove `pick` preserving order of remaining lots
+                let mut trimmed: Vec<Lot> = Vec::new();
+                let mut r: usize = 0;
+                'remove_lot: while r < staged.len() {
+                    if r != pick {
+                        trimmed.push(staged[r]);
+                    }
+                    r += 1;
+                }
+                staged = trimmed;
+            } else {
+                // Partial lot sale: split exact total_cost so rem_cost + part_cost == lot.total_cost
+                let part_cost = match proportion_cost(lot.total_cost, to_sell, lot.units, mode) {
+                    Ok(v) => v,
+                    Err(e) => return Err(e),
+                };
+                let Some(rem_cost) = lot.total_cost.checked_sub(part_cost) else {
+                    return Err(FinError::Overflow);
+                };
+                match total_released.checked_add(part_cost) {
+                    Some(next_rel) => total_released = next_rel,
+                    None => return Err(FinError::Overflow),
+                }
+                let rem_units = lot.units - to_sell;
+                staged[pick] = Lot {
+                    units: rem_units,
+                    total_cost: rem_cost,
+                    asset_id: lot.asset_id,
+                    cost_currency_id: lot.cost_currency_id,
+                    date: lot.date,
+                    label: lot.label,
+                };
+                to_sell = 0;
+                consumed += 1;
+            }
+            step += 1;
+        }
+
+        if to_sell != 0 {
+            return Err(FinError::InsufficientUnits);
+        }
+
+        self.lots = staged;
+        Ok(RealizedDisposal {
+            units_sold: sell_units,
+            cost_basis_released: total_released,
+            lots_consumed: consumed,
+        })
+    }
+}
+
+/// Pick the next lot index for FIFO (0), LIFO (len - 1), or HIFO (highest unit cost, using
+/// overflow-safe cross-multiplication or checked division).
+#[total]
+fn pick_lot_index(lots: &[Lot], method: BookingMethod) -> usize
+    requires { 0 < length lots.now }
+    ensures { result < length lots.now }
+{
+    let n = lots.len();
+    match method {
+        BookingMethod::Fifo => 0,
+        BookingMethod::Lifo => n - 1,
+        BookingMethod::Hifo => {
+            let mut best: usize = 0;
+            let mut i: usize = 1;
+            'hifo_scan: while i < n {
+                // Compare lots[i].total_cost / lots[i].units vs lots[best].total_cost / lots[best].units
+                // via checked cross-multiplication, falling back to integer quotient comparison.
+                let better = match (
+                    lots[i].total_cost.checked_mul(lots[best].units),
+                    lots[best].total_cost.checked_mul(lots[i].units),
+                ) {
+                    (Some(lhs), Some(rhs)) => lhs > rhs,
+                    _ => (lots[i].total_cost / lots[i].units) > (lots[best].total_cost / lots[best].units),
+                };
+                if better {
+                    best = i;
+                }
+                i += 1;
+            }
+            best
+        }
+        _ => 0,
+    }
+}
+
+/// Overflow-resistant proportional cost split: `round(total_cost * part_units / total_units)`.
+#[total]
+fn proportion_cost(
+    total_cost: i128,
+    part_units: i128,
+    total_units: i128,
+    mode: RoundingMode,
+) -> Result<i128, FinError> {
+    if total_units <= 0 || part_units < 0 || part_units > total_units {
+        return Err(FinError::InvalidDivisor);
+    }
+    if part_units == 0 {
+        return Ok(0);
+    }
+    if part_units == total_units {
+        return Ok(total_cost);
+    }
+    // Decompose total_cost = q * total_units + r to avoid overflow on total_cost * part_units
+    let Some(q) = total_cost.checked_div_euclid(total_units) else {
+        return Err(FinError::Overflow);
+    };
+    let Some(r) = total_cost.checked_rem_euclid(total_units) else {
+        return Err(FinError::Overflow);
+    };
+    let Some(base) = q.checked_mul(part_units) else {
+        return Err(FinError::Overflow);
+    };
+    let Some(rem_num) = r.checked_mul(part_units) else {
+        return Err(FinError::Overflow);
+    };
+    let rem_part = match div_round(rem_num, total_units, mode) {
+        Ok(v) => v,
+        Err(e) => return Err(e),
+    };
+    match base.checked_add(rem_part) {
+        Some(v) => Ok(v),
+        None => Err(FinError::Overflow),
+    }
+}
+
+/// A non-cost-basis (cash/naked currency) position in an inventory.
+#[derive(Copy, Clone, PartialEq, Eq, Debug)]
+pub struct NakedPosition {
+    pub currency_id: u32,
+    pub units: i128,
+}
+
+/// Multi-asset inventory combining cost-basis `LotBook`s with naked currency positions.
+/// Shared across plain-text accounting ledgers (Beancount) and portfolio/tax trackers.
+#[derive(Drop, Clone, PartialEq, Eq, Debug)]
+pub struct Inventory {
+    books: Vec<LotBook>,
+    naked: Vec<NakedPosition>,
+}
+
+impl Inventory {
+    #[total]
+    pub fn new() -> Inventory {
+        Inventory { books: Vec::new(), naked: Vec::new() }
+    }
+
+    #[total]
+    pub fn is_empty(&self) -> bool {
+        self.books.is_empty() && self.naked.is_empty()
+    }
+
+    #[total]
+    pub fn books(&self) -> &[LotBook] {
+        self.books.as_slice()
+    }
+
+    #[total]
+    pub fn naked_positions(&self) -> &[NakedPosition] {
+        self.naked.as_slice()
+    }
+
+    /// Add a positive-unit lot into the matching `(asset_id, cost_currency_id)` book.
+    #[total]
+    pub fn add_lot(&mut self, lot: Lot) -> Result<(), FinError> {
+        let mut i: usize = 0;
+        'find_book: while i < self.books.len() {
+            if self.books[i].asset_id == lot.asset_id
+                && self.books[i].cost_currency_id == lot.cost_currency_id
+            {
+                return self.books[i].add_lot(lot);
+            }
+            i += 1;
+        }
+        let mut book = LotBook::new(lot.asset_id, lot.cost_currency_id);
+        match book.add_lot(lot) {
+            Ok(()) => {
+                self.books.push(book);
+                Ok(())
+            }
+            Err(e) => Err(e),
+        }
+    }
+
+    /// Add (or subtract) units of a naked (non-cost) currency position; drops entries reaching 0.
+    #[total]
+    pub fn add_naked(&mut self, currency_id: u32, delta: i128) -> Result<(), FinError> {
+        if delta == 0 {
+            return Ok(());
+        }
+        let mut i: usize = 0;
+        'find_naked: while i < self.naked.len() {
+            if self.naked[i].currency_id == currency_id {
+                let Some(updated) = self.naked[i].units.checked_add(delta) else {
+                    return Err(FinError::Overflow);
+                };
+                if updated == 0 {
+                    let mut next: Vec<NakedPosition> = Vec::new();
+                    let mut k: usize = 0;
+                    'drop_zero: while k < self.naked.len() {
+                        if k != i {
+                            next.push(self.naked[k]);
+                        }
+                        k += 1;
+                    }
+                    self.naked = next;
+                } else {
+                    self.naked[i].units = updated;
+                }
+                return Ok(());
+            }
+            i += 1;
+        }
+        self.naked.push(NakedPosition { currency_id, units: delta });
+        Ok(())
+    }
+
+    /// Reduce `sell_units` from the matching `(asset_id, cost_currency_id)` book using `method`.
+    #[total]
+    pub fn reduce_lot(
+        &mut self,
+        asset_id: u32,
+        cost_currency_id: u32,
+        sell_units: i128,
+        method: BookingMethod,
+        match_label: u32,
+        mode: RoundingMode,
+    ) -> Result<RealizedDisposal, FinError> {
+        let mut i: usize = 0;
+        'find_book: while i < self.books.len() {
+            if self.books[i].asset_id == asset_id
+                && self.books[i].cost_currency_id == cost_currency_id
+            {
+                return self.books[i].reduce(sell_units, method, match_label, mode);
+            }
+            i += 1;
+        }
+        Err(FinError::InsufficientUnits)
+    }
+
+    /// Pool every lot book into an exact average-cost lot (preserving exact total cost basis!).
+    #[total]
+    pub fn merge_average_all(&mut self, date: u32) -> Result<(), FinError> {
+        let mut i: usize = 0;
+        'avg_all: while i < self.books.len() {
+            match self.books[i].merge_average(date, 0) {
+                Ok(()) => {}
+                Err(e) => return Err(e),
+            }
+            i += 1;
+        }
+        Ok(())
+    }
+
+    /// Apply a stock split `(num / den)` to all lot books for `asset_id` (preserving exact cost basis).
+    #[total]
+    pub fn apply_split_asset(
+        &mut self,
+        asset_id: u32,
+        num: i128,
+        den: i128,
+        mode: RoundingMode,
+    ) -> Result<(), FinError> {
+        let mut i: usize = 0;
+        'split_all: while i < self.books.len() {
+            if self.books[i].asset_id == asset_id {
+                match self.books[i].apply_split(num, den, mode) {
+                    Ok(()) => {}
+                    Err(e) => return Err(e),
+                }
+            }
+            i += 1;
+        }
+        Ok(())
+    }
+
+    /// Total units held across all books and naked positions for `currency_id`.
+    #[total]
+    pub fn total_units_of(&self, currency_id: u32) -> Result<i128, FinError> {
+        let mut acc: i128 = 0;
+        let mut i: usize = 0;
+        'sum_books: while i < self.books.len() {
+            if self.books[i].asset_id == currency_id {
+                let u = match self.books[i].total_units() {
+                    Ok(v) => v,
+                    Err(e) => return Err(e),
+                };
+                match acc.checked_add(u) {
+                    Some(next) => acc = next,
+                    None => return Err(FinError::Overflow),
+                }
+            }
+            i += 1;
+        }
+        let mut j: usize = 0;
+        'sum_naked: while j < self.naked.len() {
+            if self.naked[j].currency_id == currency_id {
+                match acc.checked_add(self.naked[j].units) {
+                    Some(next) => acc = next,
+                    None => return Err(FinError::Overflow),
+                }
+            }
+            j += 1;
+        }
+        Ok(acc)
+    }
+
+    /// Total cost basis across all lots of `(asset_id, cost_currency_id)`.
+    #[total]
+    pub fn total_cost_of(&self, asset_id: u32, cost_currency_id: u32) -> Result<i128, FinError> {
+        let mut i: usize = 0;
+        'find_cost: while i < self.books.len() {
+            if self.books[i].asset_id == asset_id
+                && self.books[i].cost_currency_id == cost_currency_id
+            {
+                return self.books[i].total_cost_basis();
+            }
+            i += 1;
+        }
+        Ok(0)
+    }
+}

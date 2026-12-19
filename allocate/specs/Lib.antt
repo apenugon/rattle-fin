@@ -1,0 +1,80 @@
+-- Copyright 2026 rattle-fin contributors
+-- SPDX-License-Identifier: Apache-2.0
+
+-- Mathematical specifications and proved conservation theorems for monetary allocation
+-- (Hamilton largest-remainder apportionment, first-remainder allocation, and even splits).
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌<◌
+from Rattle.fin_money.specs.Sums use +ℤ_assoc, sum_z, sum_z-inc_at
+from RattleIntegers.Integer use floor_div, modulo, pos, ℤ, ◌*ℤ◌, ◌+ℤ◌, ◌≤ℤ◌
+from RattleIntegers.Proofs.Integer use eq_of_parts, integers, negative_part-mul, positive_part-mul
+from RattleIntegers.Proofs.Modulo use floor_div-modulo
+from native.List use get_or, length, replicate, set
+from native.Nat use zero-div
+from std.List use List, [], ◌∷◌
+from std.Path use ap, ◌∙◌, ◌≡◌
+
+-- All elements in a list are non-negative integers.
+abbrev pub AllNonNeg : List ℤ → Type 0
+AllNonNeg [] = Unit {0}
+AllNonNeg (x ∷ xs) = (pos 0 ≤ℤ x) × AllNonNeg xs
+
+-- Quota bound for a single allocated share:
+-- floor(amount * w / W) <= share <= floor(amount * w / W) + 1
+abbrev pub InQuota : ℤ → ℤ → ℕ → ℤ → Type 0
+InQuota amount weight total_weight share =
+    (floor_div (amount *ℤ weight) total_weight ≤ℤ share)
+    × (share ≤ℤ floor_div (amount *ℤ weight) total_weight +ℤ pos 1)
+
+-- Complete correctness predicate for monetary allocation.
+abbrev pub IsAllocation : ℤ → List ℤ → List ℤ → Type 0
+IsAllocation amount weights shares =
+    (length shares ≡ length weights)
+    × (sum_z shares ≡ amount)
+
+-- Sum of `n` copies of `q` is `q * n`.
+pub sum_z-replicate : (n : ℕ) (q : ℤ) → sum_z (replicate n q) ≡ q *ℤ pos n
+unfolding replicate
+sum_z-replicate zero q =
+    eq_of_parts _ _ (omega only (positive_part-mul q (pos 0), negative_part-mul q (pos 0), integers))
+sum_z-replicate (suc n) q =
+    ap (λ s. q +ℤ s) (sum_z-replicate n q)
+    ∙ eq_of_parts _ _ (
+        omega only (
+          positive_part-mul q (pos n), negative_part-mul q (pos n),
+          positive_part-mul q (pos (suc n)), negative_part-mul q (pos (suc n)),
+          integers))
+
+-- Zero weight always yields zero exact base share and zero remainder.
+pub zero_weight_base : (amount : ℤ) (total_w : ℕ)
+    → floor_div (amount *ℤ pos 0) total_w ≡ pos 0
+zero_weight_base amount total_w =
+    let z : amount *ℤ pos 0 ≡ pos 0 =
+      eq_of_parts _ _ (omega only (positive_part-mul amount (pos 0), negative_part-mul amount (pos 0), integers)) in
+    ap (λ x. floor_div x total_w) z ∙ ap pos (zero-div total_w)
+
+-- Distributing `k` remainder pennies into `xs` by incrementing `k` valid indices increases
+-- `sum_z` by `pos k`.
+pub inc_list_sum : (xs : List ℤ) (idx : ℕ) (base_sum : ℤ) (k : ℕ)
+    → idx < length xs
+    → sum_z xs ≡ base_sum +ℤ pos k
+    → sum_z (set xs idx (get_or xs idx (pos 0) +ℤ pos 1)) ≡ base_sum +ℤ pos (suc k)
+inc_list_sum xs idx base_sum k lt eq =
+    sum_z-inc_at xs idx lt
+    ∙ ap (λ s. s +ℤ pos 1) eq
+    ∙ +ℤ_assoc base_sum (pos k) (pos 1)
+    ∙ ap (λ s. base_sum +ℤ s) (eq_of_parts _ _ (omega integers))
+
+-- Fundamental conservation theorem for even distribution:
+-- `n` copies of `floor_div amount n`, plus `modulo amount n` increments of `+1`, sums to `amount`.
+pub even_split_sum : (amount : ℤ) (n : ℕ)
+    → 0 < n
+    → sum_z (replicate n (floor_div amount n)) +ℤ pos (modulo amount n) ≡ amount
+even_split_sum amount n n_pos =
+    ap (λ s. s +ℤ pos (modulo amount n)) (sum_z-replicate n (floor_div amount n))
+    ∙ eq_of_parts _ _ (
+        omega only (
+          floor_div-modulo n n_pos amount,
+          positive_part-mul (floor_div amount n) (pos n),
+          negative_part-mul (floor_div amount n) (pos n),
+          integers))

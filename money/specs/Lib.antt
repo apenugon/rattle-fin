@@ -1,0 +1,33 @@
+-- Copyright 2026 rattle-fin contributors
+-- SPDX-License-Identifier: Apache-2.0
+
+-- Core mathematical specifications and proved theorems for exact financial arithmetic.
+
+pub mod Sums
+pub mod Rounding
+
+from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌-◌, ◌^◌, ◌≤◌
+from RattleIntegers.Integer use pos, ℤ, ◌*ℤ◌
+from RattleIntegers.Proofs.Integer use eq_of_parts, negative_part-mul, positive_part-mul
+from native.Nat use pow-add
+from std.Path use ap, sym, ◌∙◌, ◌≡◌
+
+-- Exact rational value equivalence for two monetary amounts in the same currency base:
+-- amt1 / base^scale1 == amt2 / base^scale2  <==>  amt1 * base^scale2 == amt2 * base^scale1
+abbrev pub ValueEq : ℕ → ℤ → ℕ → ℤ → ℕ → Type 0
+ValueEq base amt1 scale1 amt2 scale2 =
+    amt1 *ℤ pos (base ^ scale2) ≡ amt2 *ℤ pos (base ^ scale1)
+
+*ℤ_assoc_nat : (a : ℤ) (m n : ℕ) → (a *ℤ pos m) *ℤ pos n ≡ a *ℤ pos (m * n)
+*ℤ_assoc_nat a m n =
+    eq_of_parts _ _ (simp (positive_part-mul, negative_part-mul) omega)
+
+-- Upscaling an amount by (s2 - s1) preserves its exact rational value.
+pub upscale_preserves_value : (base s1 s2 : ℕ) (amt : ℤ)
+    → s1 ≤ s2
+    → ValueEq base amt s1 (amt *ℤ pos (base ^ (s2 - s1))) s2
+upscale_preserves_value base s1 s2 amt le =
+    let split : (s2 - s1) + s1 ≡ s2 = omega in
+    let pow_eq : base ^ (s2 - s1) * base ^ s1 ≡ base ^ s2 =
+      sym (pow-add base (s2 - s1) s1) ∙ ap (λ k. base ^ k) split in
+    sym (ap (λ k. amt *ℤ pos k) pow_eq) ∙ sym (*ℤ_assoc_nat amt (base ^ (s2 - s1)) (base ^ s1))

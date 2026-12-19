@@ -1,0 +1,81 @@
+-- Copyright 2026 rattle-fin contributors
+-- SPDX-License-Identifier: Apache-2.0
+
+-- Mathematical specifications and proved conservation theorems for investment lot / cost-basis books
+-- (FIFO, LIFO, HIFO, STRICT, AVERAGE, and stock splits).
+
+from Prim.Native.Nat use ℕ
+from Rattle.fin_money.specs.Sums use +ℤ-zero, +ℤ_assoc, add-sub-cancel, zero-+ℤ
+from RattleIntegers.Integer use pos, ℤ, ◌+ℤ◌, ◌-ℤ◌, ◌<ℤ◌
+from RattleIntegers.Proofs.Integer use eq_of_parts, integers
+from std.List use List, [], map, ◌++◌, ◌∷◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- A lot's essential accounting state: (units, total_cost_basis).
+abbrev pub LotVal : Type 0
+LotVal = ℤ × ℤ
+
+-- Total units across a lot book.
+abbrev pub total_units : List LotVal → ℤ
+total_units [] = pos 0
+total_units (l ∷ ls) = l.0 +ℤ total_units ls
+
+-- Total cost basis across a lot book.
+abbrev pub total_cost : List LotVal → ℤ
+total_cost [] = pos 0
+total_cost (l ∷ ls) = l.1 +ℤ total_cost ls
+
+-- All lots have strictly positive units.
+abbrev pub AllPositiveUnits : List LotVal → Type 0
+AllPositiveUnits [] = Unit {0}
+AllPositiveUnits (l ∷ ls) = (pos 0 <ℤ l.0) × AllPositiveUnits ls
+
+pub total_units-append : (xs ys : List LotVal)
+    → total_units (xs ++ ys) ≡ total_units xs +ℤ total_units ys
+total_units-append [] ys = sym (zero-+ℤ (total_units ys))
+total_units-append (l ∷ xs) ys =
+    ap (λ s. l.0 +ℤ s) (total_units-append xs ys)
+    ∙ sym (+ℤ_assoc l.0 (total_units xs) (total_units ys))
+
+pub total_cost-append : (xs ys : List LotVal)
+    → total_cost (xs ++ ys) ≡ total_cost xs +ℤ total_cost ys
+total_cost-append [] ys = sym (zero-+ℤ (total_cost ys))
+total_cost-append (l ∷ xs) ys =
+    ap (λ s. l.1 +ℤ s) (total_cost-append xs ys)
+    ∙ sym (+ℤ_assoc l.1 (total_cost xs) (total_cost ys))
+
+pub total_units-snoc : (xs : List LotVal) (l : LotVal)
+    → total_units (xs ++ [ l ]) ≡ total_units xs +ℤ l.0
+total_units-snoc xs l =
+    total_units-append xs [ l ] ∙ ap (λ s. total_units xs +ℤ s) (+ℤ-zero l.0)
+
+pub total_cost-snoc : (xs : List LotVal) (l : LotVal)
+    → total_cost (xs ++ [ l ]) ≡ total_cost xs +ℤ l.1
+total_cost-snoc xs l =
+    total_cost-append xs [ l ] ∙ ap (λ s. total_cost xs +ℤ s) (+ℤ-zero l.1)
+
+-- THEOREM 1 (Partial Lot Split Conservation):
+-- Splitting a single lot `(u, c)` into sold `(u_s, c_s)` and remaining `(u - u_s, c - c_s)`
+-- conserves BOTH total units and total cost basis to the exact penny.
+pub partial_lot_conserves : (u c u_s c_s : ℤ)
+    → ((u -ℤ u_s) +ℤ u_s ≡ u) × ((c -ℤ c_s) +ℤ c_s ≡ c)
+partial_lot_conserves u c u_s c_s = (add-sub-cancel u u_s, add-sub-cancel c c_s)
+
+-- THEOREM 2 (Lot Reduction Conservation Step):
+-- Reducing a lot book by removing `(u_s, c_s)` from the head lot `(u, c)` (leaving remainder
+-- `(u - u_s, c - c_s)` when partial, or dropping the lot when full) conserves units and basis.
+pub partial_head_conserves : (u c u_s c_s : ℤ) (rest : List LotVal)
+    → (total_units ((u -ℤ u_s, c -ℤ c_s) ∷ rest) +ℤ u_s ≡ total_units ((u, c) ∷ rest))
+      × (total_cost ((u -ℤ u_s, c -ℤ c_s) ∷ rest) +ℤ c_s ≡ total_cost ((u, c) ∷ rest))
+partial_head_conserves u c u_s c_s rest =
+    ( eq_of_parts _ _ (omega only (+ℤ_assoc (u -ℤ u_s) (total_units rest) u_s, integers, add-sub-cancel u u_s)),
+      eq_of_parts _ _ (omega only (+ℤ_assoc (c -ℤ c_s) (total_cost rest) c_s, integers, add-sub-cancel c c_s)) )
+
+-- THEOREM 3 (Stock Split / Reverse Split Cost-Basis Invariance):
+-- Any transformation that adjusts lot unit counts via `f` while preserving each lot's total
+-- cost basis leaves the portfolio's total cost basis strictly identical.
+pub split_preserves_cost_basis : (f : ℤ → ℤ) (lots : List LotVal)
+    → total_cost (map (λ l. (f l.0, l.1)) lots) ≡ total_cost lots
+split_preserves_cost_basis _ [] = refl
+split_preserves_cost_basis f (l ∷ ls) =
+    ap (λ s. l.1 +ℤ s) (split_preserves_cost_basis f ls)

@@ -1,0 +1,41 @@
+-- Copyright 2026 rattle-fin contributors
+-- SPDX-License-Identifier: Apache-2.0
+
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Rattle.fin_settlement.crate.given use
+    residual_after_transfers-given, solve_settlement-given, sort_by_id-given, verify_settled-given
+from RattleGenerated.Prelude use length, ◌+◌, ◌-◌, ◌≡◌, ◌≤◌
+
+abbrev pub solve_settlement {𝓁} : solve_settlement-given {𝓁, _}
+solve_settlement = record {
+  check_input = λ now. now.i ≤ now.n;
+  check_input-measure = λ now. now.n - now.i;
+  dup_check = λ now. now.prev ≤ now.i;
+  dup_check-measure = λ now. now.i - now.prev;
+  partition = λ now. now.j ≤ now.n;
+  partition-measure = λ now. now.n - now.j;
+  match_loop = λ now. (now.ci ≤ length now.creditors) × (now.di ≤ length now.debtors);
+  match_loop-measure = λ now. (length now.creditors - now.ci) + (length now.debtors - now.di);
+}
+
+abbrev pub residual_after_transfers {𝓁} : residual_after_transfers-given {𝓁, _}
+residual_after_transfers = record {
+  apply = λ now. now.i ≤ length now.transfers.now;
+  apply-measure = λ now. length now.transfers - now.i;
+}
+
+abbrev pub verify_settled {𝓁} : verify_settled-given {𝓁, _}
+verify_settled = record {
+  check = λ now. now.i ≤ length now.balances.now;
+  check-measure = λ now. length now.balances - now.i;
+}
+
+abbrev pub sort_by_id {𝓁} : sort_by_id-given {𝓁, _}
+sort_by_id = record {
+  outer = λ now. (now.i ≤ now.n) × (length now.xs.old ≡ now.n);
+  outer-measure = λ now. now.n - now.i;
+  inner = λ now. (now.j ≤ now.i) × (length now.xs.old ≡ now.n);
+  inner-measure = λ now. now.j;
+}

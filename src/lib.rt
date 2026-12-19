@@ -1,0 +1,56 @@
+// Copyright 2026 rattle-fin contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! `rattle-fin` — Formally Verified Financial Primitives ("mathlib for finance") in Rattle.
+//!
+//! Re-exports all 5 verified sub-crates:
+//! - `money`: Exact 128-bit scaled monetary arithmetic, ISO currencies, and all 10 rounding modes
+//! - `allocate`: Penny-conserving Hamilton largest-remainder & sequential allocation
+//! - `ledger`: Zero-tolerance double-entry accounting, balanced transactions, and trial balances
+//! - `lots`: Unit- and cost-basis-conserving FIFO/LIFO/HIFO/STRICT/AVERAGE lot booking & splits
+//! - `settlement`: Strictly-positive, balance-preserving debt settlement solver
+
+#![targets("x86_64-linux")]
+
+pub use fin_money as money;
+pub use fin_allocate as allocate;
+pub use fin_ledger as ledger;
+pub use fin_lots as lots;
+pub use fin_settlement as settlement;
+
+#[test]
+fn end_to_end_cross_module_conservation() {
+    // 1. Money + Rounding
+    let usd = money::Currency::usd();
+    let total = money::Money::new(10000, usd, 2).unwrap();
+    let shares = allocate::apportion(total.amount, &[1i128, 1, 1], 0).unwrap();
+    assert!(shares.len() == 3);
+    assert!(allocate::sum_slice(shares.as_slice()).unwrap() == 10000);
+
+    // 2. Double-entry Ledger from allocated shares
+    let mut postings = Vec::new();
+    postings.push(ledger::Posting { account_id: 1, currency_id: usd.code, amount: 10000 });
+    postings.push(ledger::Posting { account_id: 1, currency_id: usd.code, amount: shares[0].checked_neg().unwrap() });
+    postings.push(ledger::Posting { account_id: 2, currency_id: usd.code, amount: shares[1].checked_neg().unwrap() });
+    postings.push(ledger::Posting { account_id: 3, currency_id: usd.code, amount: shares[2].checked_neg().unwrap() });
+    let tx = ledger::BalancedTx::validate(postings).unwrap();
+    let mut tb = ledger::TrialBalance::new();
+    tb.apply(&tx).unwrap();
+    assert!(tb.total_for_currency(usd.code).unwrap() == 0);
+
+    // 3. Settlement directly from trial balance
+    let mut entries = Vec::new();
+    entries.push(settlement::BalanceEntry { participant_id: 1, net: tb.balance_of(1, usd.code) });
+    entries.push(settlement::BalanceEntry { participant_id: 2, net: tb.balance_of(2, usd.code) });
+    entries.push(settlement::BalanceEntry { participant_id: 3, net: tb.balance_of(3, usd.code) });
+    let xfers = settlement::solve_settlement(entries.as_slice()).unwrap();
+    assert!(settlement::verify_settled(entries.as_slice(), xfers.as_slice()).unwrap());
+
+    // 4. LotBook cost-basis conservation
+    let mut book = lots::LotBook::new(0x484F4F4C, usd.code);
+    book.add_lot(lots::Lot::new(10, 100000, 0x484F4F4C, usd.code, 20200101, 1).unwrap()).unwrap();
+    book.add_lot(lots::Lot::new(5, 75000, 0x484F4F4C, usd.code, 20200601, 2).unwrap()).unwrap();
+    let before = book.total_cost_basis().unwrap();
+    let disp = book.reduce(12, lots::BookingMethod::Fifo, 0, money::RoundingMode::HalfEven).unwrap();
+    assert!(book.total_cost_basis().unwrap().checked_add(disp.cost_basis_released) == Some(before));
+}

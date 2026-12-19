@@ -1,0 +1,833 @@
+// Copyright 2026 rattle-fin contributors
+// SPDX-License-Identifier: Apache-2.0
+
+use super::*;
+use core::cmp::Ordering;
+
+#[test]
+fn currencies_are_defined() {
+    let usd = Currency::usd();
+    assert!(usd.code == 0x555344);
+    assert!(usd.base == 10);
+    assert!(usd.exponent == 2);
+
+    let eur = Currency::eur();
+    assert!(eur.code == 0x455552);
+    assert!(eur.base == 10);
+    assert!(eur.exponent == 2);
+
+    let gbp = Currency::gbp();
+    assert!(gbp.code == 0x474250);
+    assert!(gbp.base == 10);
+    assert!(gbp.exponent == 2);
+
+    let chf = Currency::chf();
+    assert!(chf.code == 0x434846);
+    assert!(chf.base == 10);
+    assert!(chf.exponent == 2);
+
+    let jpy = Currency::jpy();
+    assert!(jpy.code == 0x4A5059);
+    assert!(jpy.base == 10);
+    assert!(jpy.exponent == 0);
+
+    let kwd = Currency::kwd();
+    assert!(kwd.code == 0x4B5744);
+    assert!(kwd.base == 10);
+    assert!(kwd.exponent == 3);
+
+    let btc = Currency::btc();
+    assert!(btc.code == 0x425443);
+    assert!(btc.base == 10);
+    assert!(btc.exponent == 8);
+
+    let mga = Currency::mga();
+    assert!(mga.code == 0x4D4741);
+    assert!(mga.base == 5);
+    assert!(mga.exponent == 1);
+}
+
+#[test]
+fn from_code_roundtrips() {
+    let usd = Currency::from_code(0x555344);
+    assert!(usd.is_some());
+    match usd {
+        Some(c) => assert!(c == Currency::usd()),
+        None => assert!(false),
+    }
+
+    let eur = Currency::from_code(0x455552);
+    assert!(eur.is_some());
+    match eur {
+        Some(c) => assert!(c == Currency::eur()),
+        None => assert!(false),
+    }
+
+    let jpy = Currency::from_code(0x4A5059);
+    assert!(jpy.is_some());
+
+    let mga = Currency::from_code(0x4D4741);
+    assert!(mga.is_some());
+
+    let none_case = Currency::from_code(0x000000);
+    assert!(none_case.is_none());
+
+    let invalid = Currency::from_code(0xFFFFFF);
+    assert!(invalid.is_none());
+}
+
+#[test]
+fn currency_new_rejects_bad() {
+    // base < 2
+    let bad_base = Currency::new(0x555344, 1, 2);
+    assert!(bad_base.is_err());
+    match bad_base {
+        Err(FinError::InvalidCurrency) => assert!(true),
+        _ => assert!(false),
+    }
+
+    // exponent > 18
+    let bad_exp = Currency::new(0x555344, 10, 19);
+    assert!(bad_exp.is_err());
+    match bad_exp {
+        Err(FinError::InvalidCurrency) => assert!(true),
+        _ => assert!(false),
+    }
+
+    // valid ones
+    let ok1 = Currency::new(0x555344, 10, 2);
+    assert!(ok1.is_ok());
+
+    let ok2 = Currency::new(0x4D4741, 5, 1);
+    assert!(ok2.is_ok());
+}
+
+#[test]
+fn rounding_exact_multiples_agree() {
+    let usd = Currency::usd();
+
+    // 10 / 2 = 5 exact
+    let modes = [
+        RoundingMode::Down,
+        RoundingMode::Up,
+        RoundingMode::TowardsZero,
+        RoundingMode::AwayFromZero,
+        RoundingMode::HalfUp,
+        RoundingMode::HalfDown,
+        RoundingMode::HalfEven,
+        RoundingMode::HalfOdd,
+        RoundingMode::HalfTowardsZero,
+        RoundingMode::HalfAwayFromZero,
+    ];
+
+    // 10 / 2
+    for mode in modes {
+        let result = div_round(10, 2, mode);
+        assert!(result.is_ok());
+        match result {
+            Ok(v) => assert!(v == 5),
+            Err(_) => assert!(false),
+        }
+    }
+
+    // -10 / 2 = -5 exact
+    for mode in modes {
+        let result = div_round(-10, 2, mode);
+        assert!(result.is_ok());
+        match result {
+            Ok(v) => assert!(v == -5),
+            Err(_) => assert!(false),
+        }
+    }
+
+    // 0 / 3 = 0 exact
+    for mode in modes {
+        let result = div_round(0, 3, mode);
+        assert!(result.is_ok());
+        match result {
+            Ok(v) => assert!(v == 0),
+            Err(_) => assert!(false),
+        }
+    }
+
+    // 9 / 3 = 3 exact
+    for mode in modes {
+        let result = div_round(9, 3, mode);
+        assert!(result.is_ok());
+        match result {
+            Ok(v) => assert!(v == 3),
+            Err(_) => assert!(false),
+        }
+    }
+}
+
+#[test]
+fn rounding_non_ties() {
+    // 7/3: floor q=2, rem r=1, den-r=2 => r < rem_comp (below half)
+    // Down: stays at 2
+    let down_7_3 = div_round(7, 3, RoundingMode::Down);
+    assert!(down_7_3.is_ok());
+    match down_7_3 {
+        Ok(v) => assert!(v == 2),
+        Err(_) => assert!(false),
+    }
+
+    // Up: always rounds up
+    let up_7_3 = div_round(7, 3, RoundingMode::Up);
+    assert!(up_7_3.is_ok());
+    match up_7_3 {
+        Ok(v) => assert!(v == 3),
+        Err(_) => assert!(false),
+    }
+
+    // 8/3: floor q=2, rem r=2, den-r=1 => r > rem_comp (above half)
+    let down_8_3 = div_round(8, 3, RoundingMode::Down);
+    assert!(down_8_3.is_ok());
+    match down_8_3 {
+        Ok(v) => assert!(v == 2),
+        Err(_) => assert!(false),
+    }
+
+    // TowardsZero with -7/3: floor q=-3, rem r=2, num < 0 => round up
+    let tz_7_3 = div_round(-7, 3, RoundingMode::TowardsZero);
+    assert!(tz_7_3.is_ok());
+    match tz_7_3 {
+        Ok(v) => assert!(v == -2),
+        Err(_) => assert!(false),
+    }
+
+    // AwayFromZero with -7/3: floor q=-3, rem r=2, num >= 0 is false => no round up
+    let afz_7_3 = div_round(-7, 3, RoundingMode::AwayFromZero);
+    assert!(afz_7_3.is_ok());
+    match afz_7_3 {
+        Ok(v) => assert!(v == -3),
+        Err(_) => assert!(false),
+    }
+}
+
+#[test]
+fn rounding_half_ties() {
+    // 5/2: floor q=2, rem r=1, den=2, den-r=1 => exact tie
+    // HalfUp: tie rounds up -> 3
+    let hu_5_2 = div_round(5, 2, RoundingMode::HalfUp);
+    assert!(hu_5_2.is_ok());
+    match hu_5_2 {
+        Ok(v) => assert!(v == 3),
+        Err(_) => assert!(false),
+    }
+
+    // 7/2: floor q=3, rem r=1 => tie, q odd -> rounds up to 4
+    let hu_7_2 = div_round(7, 2, RoundingMode::HalfUp);
+    assert!(hu_7_2.is_ok());
+    match hu_7_2 {
+        Ok(v) => assert!(v == 4),
+        Err(_) => assert!(false),
+    }
+
+    // -5/2: floor q=-3, rem r=1 => tie, HalfUp toward +inf -> -2
+    let hu_5_2 = div_round(-5, 2, RoundingMode::HalfUp);
+    assert!(hu_5_2.is_ok());
+    match hu_5_2 {
+        Ok(v) => assert!(v == -2),
+        Err(_) => assert!(false),
+    }
+
+    // -7/2: floor q=-4, rem r=1 => tie, HalfUp -> -3
+    let hu_7_2 = div_round(-7, 2, RoundingMode::HalfUp);
+    assert!(hu_7_2.is_ok());
+    match hu_7_2 {
+        Ok(v) => assert!(v == -3),
+        Err(_) => assert!(false),
+    }
+
+    // HalfDown: tie never rounds up
+    let hd_5_2 = div_round(5, 2, RoundingMode::HalfDown);
+    assert!(hd_5_2.is_ok());
+    match hd_5_2 {
+        Ok(v) => assert!(v == 2),
+        Err(_) => assert!(false),
+    }
+
+    let hd_7_2 = div_round(7, 2, RoundingMode::HalfDown);
+    assert!(hd_7_2.is_ok());
+    match hd_7_2 {
+        Ok(v) => assert!(v == 3),
+        Err(_) => assert!(false),
+    }
+
+    let hd_5_2 = div_round(-5, 2, RoundingMode::HalfDown);
+    assert!(hd_5_2.is_ok());
+    match hd_5_2 {
+        Ok(v) => assert!(v == -3),
+        Err(_) => assert!(false),
+    }
+
+    let hd_7_2 = div_round(-7, 2, RoundingMode::HalfDown);
+    assert!(hd_7_2.is_ok());
+    match hd_7_2 {
+        Ok(v) => assert!(v == -4),
+        Err(_) => assert!(false),
+    }
+
+    // HalfEven: tie rounds to even quotient (round up iff q odd)
+    let he_5_2 = div_round(5, 2, RoundingMode::HalfEven);
+    assert!(he_5_2.is_ok());
+    match he_5_2 {
+        Ok(v) => assert!(v == 2), // q=2 even -> stays
+        Err(_) => assert!(false),
+    }
+
+    let he_7_2 = div_round(7, 2, RoundingMode::HalfEven);
+    assert!(he_7_2.is_ok());
+    match he_7_2 {
+        Ok(v) => assert!(v == 4), // q=3 odd -> rounds up
+        Err(_) => assert!(false),
+    }
+
+    let he_5_2 = div_round(-5, 2, RoundingMode::HalfEven);
+    assert!(he_5_2.is_ok());
+    match he_5_2 {
+        Ok(v) => assert!(v == -2), // q=-3 odd -> rounds up
+        Err(_) => assert!(false),
+    }
+
+    let he_7_2 = div_round(-7, 2, RoundingMode::HalfEven);
+    assert!(he_7_2.is_ok());
+    match he_7_2 {
+        Ok(v) => assert!(v == -4), // q=-4 even -> stays
+        Err(_) => assert!(false),
+    }
+
+    // HalfOdd: tie rounds up iff q even
+    let ho_5_2 = div_round(5, 2, RoundingMode::HalfOdd);
+    assert!(ho_5_2.is_ok());
+    match ho_5_2 {
+        Ok(v) => assert!(v == 3), // q=2 even -> rounds up
+        Err(_) => assert!(false),
+    }
+
+    let ho_7_2 = div_round(7, 2, RoundingMode::HalfOdd);
+    assert!(ho_7_2.is_ok());
+    match ho_7_2 {
+        Ok(v) => assert!(v == 3), // q=3 odd -> stays
+        Err(_) => assert!(false),
+    }
+
+    let ho_5_2 = div_round(-5, 2, RoundingMode::HalfOdd);
+    assert!(ho_5_2.is_ok());
+    match ho_5_2 {
+        Ok(v) => assert!(v == -3), // q=-3 odd -> stays
+        Err(_) => assert!(false),
+    }
+
+    let ho_7_2 = div_round(-7, 2, RoundingMode::HalfOdd);
+    assert!(ho_7_2.is_ok());
+    match ho_7_2 {
+        Ok(v) => assert!(v == -3), // q=-4 even -> rounds up
+        Err(_) => assert!(false),
+    }
+
+    // HalfTowardsZero: tie rounds toward zero
+    let htz_5_2 = div_round(5, 2, RoundingMode::HalfTowardsZero);
+    assert!(htz_5_2.is_ok());
+    match htz_5_2 {
+        Ok(v) => assert!(v == 2),
+        Err(_) => assert!(false),
+    }
+
+    let htz_7_2 = div_round(7, 2, RoundingMode::HalfTowardsZero);
+    assert!(htz_7_2.is_ok());
+    match htz_7_2 {
+        Ok(v) => assert!(v == 3),
+        Err(_) => assert!(false),
+    }
+
+    let htz_5_2 = div_round(-5, 2, RoundingMode::HalfTowardsZero);
+    assert!(htz_5_2.is_ok());
+    match htz_5_2 {
+        Ok(v) => assert!(v == -2),
+        Err(_) => assert!(false),
+    }
+
+    let htz_7_2 = div_round(-7, 2, RoundingMode::HalfTowardsZero);
+    assert!(htz_7_2.is_ok());
+    match htz_7_2 {
+        Ok(v) => assert!(v == -3),
+        Err(_) => assert!(false),
+    }
+
+    // HalfAwayFromZero: tie rounds away from zero
+    let hafz_5_2 = div_round(5, 2, RoundingMode::HalfAwayFromZero);
+    assert!(hafz_5_2.is_ok());
+    match hafz_5_2 {
+        Ok(v) => assert!(v == 3),
+        Err(_) => assert!(false),
+    }
+
+    let hafz_7_2 = div_round(7, 2, RoundingMode::HalfAwayFromZero);
+    assert!(hafz_7_2.is_ok());
+    match hafz_7_2 {
+        Ok(v) => assert!(v == 4),
+        Err(_) => assert!(false),
+    }
+
+    let hafz_5_2 = div_round(-5, 2, RoundingMode::HalfAwayFromZero);
+    assert!(hafz_5_2.is_ok());
+    match hafz_5_2 {
+        Ok(v) => assert!(v == -3),
+        Err(_) => assert!(false),
+    }
+
+    let hafz_7_2 = div_round(-7, 2, RoundingMode::HalfAwayFromZero);
+    assert!(hafz_7_2.is_ok());
+    match hafz_7_2 {
+        Ok(v) => assert!(v == -4),
+        Err(_) => assert!(false),
+    }
+}
+
+#[test]
+fn money_add_sub() {
+    let usd = Currency::usd();
+
+    // $1.00 + $2.50 = $3.50
+    let a = Money::minor(100, usd);
+    let b = Money::minor(250, usd);
+    let sum = a.add(b);
+    assert!(sum.is_ok());
+    match sum {
+        Ok(m) => {
+            assert!(m.amount == 350);
+            assert!(m.scale == 2);
+        }
+        Err(_) => assert!(false),
+    }
+
+    // $2.50 - $1.00 = $1.50
+    let diff = b.sub(a);
+    assert!(diff.is_ok());
+    match diff {
+        Ok(m) => {
+            assert!(m.amount == 150);
+            assert!(m.scale == 2);
+        }
+        Err(_) => assert!(false),
+    }
+
+    // Cross-scale: 100@s2 + 10@s1
+    let x = Money::new(100, usd, 2).unwrap();
+    let y = Money::new(10, usd, 1).unwrap();
+    let result = x.add(y);
+    assert!(result.is_ok());
+    match result {
+        Ok(m) => {
+            // normalize to scale 2: 10@s1 -> 100@s2
+            // 100@s2 + 100@s2 = 200@s2
+            assert!(m.amount == 200);
+            assert!(m.scale == 2);
+        }
+        Err(_) => assert!(false),
+    }
+}
+
+#[test]
+fn money_mul_int() {
+    let usd = Currency::usd();
+    let m = Money::minor(100, usd);
+
+    let tripled = m.mul_int(3);
+    assert!(tripled.is_ok());
+    match tripled {
+        Ok(result) => {
+            assert!(result.amount == 300);
+            assert!(result.scale == 2);
+        }
+        Err(_) => assert!(false),
+    }
+
+    let zeroed = m.mul_int(0);
+    assert!(zeroed.is_ok());
+    match zeroed {
+        Ok(result) => {
+            assert!(result.amount == 0);
+            assert!(result.scale == 2);
+        }
+        Err(_) => assert!(false),
+    }
+}
+
+#[test]
+fn money_mul_scaled() {
+    let usd = Currency::usd();
+    let m = Money::minor(100, usd);
+
+    // Exact: scale 2 * factor_scale 0 -> combined 2
+    let exact = m.mul_scaled(3, 0, RoundingMode::Down);
+    assert!(exact.is_ok());
+    match exact {
+        Ok(result) => {
+            assert!(result.amount == 300);
+            assert!(result.scale == 2);
+        }
+        Err(_) => assert!(false),
+    }
+
+    // Rounding: scale 18 * factor_scale 1 -> combined 19 -> excess 1, div by 10
+    let high = Money::new(1_000_000_000_000_000_000i128, usd, 18).unwrap();
+    let rounded = high.mul_scaled(2, 1, RoundingMode::Down);
+    assert!(rounded.is_ok());
+    match rounded {
+        Ok(result) => {
+            // 1e18 * 2 = 2e18, then / 10 with Down rounding
+            assert!(result.amount == 200_000_000_000_000_000i128);
+            assert!(result.scale == 18);
+        }
+        Err(_) => assert!(false),
+    }
+}
+
+#[test]
+fn money_compare() {
+    let usd = Currency::usd();
+
+    // Equal at same scale
+    let a = Money::minor(100, usd);
+    let b = Money::minor(100, usd);
+    let eq = a.compare(b);
+    assert!(eq.is_ok());
+    match eq {
+        Ok(Ordering::Equal) => assert!(true),
+        _ => assert!(false),
+    }
+
+    // Different at same scale
+    let c = Money::minor(200, usd);
+    let lt = a.compare(c);
+    assert!(lt.is_ok());
+    match lt {
+        Ok(Ordering::Less) => assert!(true),
+        _ => assert!(false),
+    }
+
+    // Different scales, same value: 100@s2 vs 1000@s3
+    let d = Money::new(100, usd, 2).unwrap();
+    let e = Money::new(1000, usd, 3).unwrap();
+    let same = d.compare(e);
+    assert!(same.is_ok());
+    match same {
+        Ok(Ordering::Equal) => assert!(true),
+        _ => assert!(false),
+    }
+}
+
+#[test]
+fn normalize_pair_and_slice() {
+    let usd = Currency::usd();
+
+    // normalize_pair(100@s2, 10@s1) -> (100@s2, 100@s2)
+    let a = Money::new(100, usd, 2).unwrap();
+    let b = Money::new(10, usd, 1).unwrap();
+    let pair = Money::normalize_pair(a, b);
+    assert!(pair.is_ok());
+    match pair {
+        Ok((x, y)) => {
+            assert!(x.amount == 100 && x.scale == 2);
+            assert!(y.amount == 100 && y.scale == 2);
+        }
+        Err(_) => assert!(false),
+    }
+
+    // normalize_slice([s2, s1]) -> all at s2
+    let items = vec![
+        Money::new(50, usd, 2).unwrap(),
+        Money::new(5, usd, 1).unwrap(),
+    ];
+    let normalized = Money::normalize_slice(&items);
+    assert!(normalized.is_ok());
+    match normalized {
+        Ok(moneys) => {
+            assert!(moneys.len() == 2);
+            for m in moneys {
+                assert!(m.scale == 2);
+            }
+        }
+        Err(_) => assert!(false),
+    }
+
+    // Currency mismatch
+    let eur = Currency::eur();
+    let mismatch = Money::new(100, usd, 2).unwrap().compare(Money::new(100, eur, 2).unwrap());
+    assert!(mismatch.is_err());
+    match mismatch {
+        Err(FinError::CurrencyMismatch) => assert!(true),
+        _ => assert!(false),
+    }
+}
+
+#[test]
+fn transform_scale() {
+    let usd = Currency::usd();
+
+    // Upscale 100@s1 to s2: 100 * 10 = 1000@s2
+    let m = Money::new(100, usd, 1).unwrap();
+    let up = m.transform_scale(2, RoundingMode::Down);
+    assert!(up.is_ok());
+    match up {
+        Ok(result) => {
+            assert!(result.amount == 1000);
+            assert!(result.scale == 2);
+        }
+        Err(_) => assert!(false),
+    }
+
+    // Downscale 1000@s2 to s1: 1000 / 10 = 100@s1
+    let down = up.unwrap().transform_scale(1, RoundingMode::Down);
+    assert!(down.is_ok());
+    match down {
+        Ok(result) => {
+            assert!(result.amount == 100);
+            assert!(result.scale == 1);
+        }
+        Err(_) => assert!(false),
+    }
+
+    // Same scale -> Ok same
+    let same = up.unwrap().transform_scale(2, RoundingMode::Down);
+    assert!(same.is_ok());
+    match same {
+        Ok(result) => {
+            assert!(result.amount == 1000);
+            assert!(result.scale == 2);
+        }
+        Err(_) => assert!(false),
+    }
+}
+
+#[test]
+fn trim_scale_down_to_exponent() {
+    let usd = Currency::usd();
+
+    // 0 @ scale 5 -> trim to scale 2 (exponent), amount 0
+    let zero_high = Money::new(0, usd, 5).unwrap();
+    let trimmed_zero = zero_high.trim_scale();
+    assert!(trimmed_zero.scale == 2);
+    assert!(trimmed_zero.amount == 0);
+
+    // 500 @ scale 5 -> divides by 10 while divisible and scale > exponent
+    // 500@5: 500/10=50@4, 50/10=5@3, 5%10!=0 break
+    let five_hundred = Money::new(500, usd, 5).unwrap();
+    let trimmed_500 = five_hundred.trim_scale();
+    assert!(trimmed_500.amount == 5);
+    assert!(trimmed_500.scale == 3);
+
+    // 1000 @ scale 4 -> trims to scale 2
+    // 1000@4: 1000/10=100@3, 100/10=10@2, scale==exp stop
+    let thousand = Money::new(1000, usd, 4).unwrap();
+    let trimmed_1000 = thousand.trim_scale();
+    assert!(trimmed_1000.amount == 10);
+    assert!(trimmed_1000.scale == 2);
+}
+
+#[test]
+fn money_convert() {
+    let usd = Currency::usd();
+    let eur = Currency::eur();
+
+    // Convert USD to EUR with rate 1.0 (rate_num=1, rate_scale=0)
+    let m = Money::minor(100, usd);
+    let converted = m.convert(eur, 1, 0, RoundingMode::Down);
+    assert!(converted.is_ok());
+    match converted {
+        Ok(result) => {
+            assert!(result.currency.code == 0x455552);
+            // raw_scale = 2 + 0 = 2, target.exponent = 2, so no transform
+            assert!(result.amount == 100);
+            assert!(result.scale == 2);
+        }
+        Err(_) => assert!(false),
+    }
+
+    // USD -> USD with rate 1
+    let self_convert = m.convert(usd, 1, 0, RoundingMode::Down);
+    assert!(self_convert.is_ok());
+    match self_convert {
+        Ok(result) => {
+            assert!(result.currency.code == 0x555344);
+            assert!(result.amount == 100);
+        }
+        Err(_) => assert!(false),
+    }
+}
+
+#[test]
+fn to_units() {
+    let usd = Currency::usd();
+
+    // 12345 @ scale 2 -> (123, 45)
+    let m = Money::minor(12345, usd);
+    let units = m.to_units();
+    assert!(units.is_ok());
+    match units {
+        Ok((major, minor)) => {
+            assert!(major == 123);
+            assert!(minor == 45);
+        }
+        Err(_) => assert!(false),
+    }
+
+    // -12345 @ scale 2 -> (-123, -45) using div_euclid/rem_euclid
+    let neg = Money::minor(-12345, usd);
+    let neg_units = neg.to_units();
+    assert!(neg_units.is_ok());
+    match neg_units {
+        Ok((major, minor)) => {
+            // -12345 / 100 = -124 (floor), rem = 55? No, checked_div_euclid:
+            // -12345 div 100 = -123, -123 * 100 = -12300, -12345 - (-12300) = -45
+            // So major = -123, minor = -45
+            assert!(major == -123);
+            assert!(minor == -45);
+        }
+        Err(_) => assert!(false),
+    }
+}
+
+#[test]
+fn min_max_slice() {
+    let usd = Currency::usd();
+
+    let items = vec![
+        Money::new(100, usd, 2).unwrap(),  // $1.00
+        Money::new(50, usd, 2).unwrap(),   // $0.50
+        Money::new(200, usd, 2).unwrap(),  // $2.00
+    ];
+
+    let min = Money::min_slice(&items);
+    assert!(min.is_ok());
+    match min {
+        Ok(m) => {
+            assert!(m.amount == 50);
+            assert!(m.scale == 2);
+        }
+        Err(_) => assert!(false),
+    }
+
+    let max = Money::max_slice(&items);
+    assert!(max.is_ok());
+    match max {
+        Ok(m) => {
+            assert!(m.amount == 200);
+            assert!(m.scale == 2);
+        }
+        Err(_) => assert!(false),
+    }
+
+    // Empty slice -> Err(InvalidRatios)
+    let empty: Vec<Money> = Vec::new();
+    let min_empty = Money::min_slice(&empty);
+    assert!(min_empty.is_err());
+    match min_empty {
+        Err(FinError::InvalidRatios) => assert!(true),
+        _ => assert!(false),
+    }
+
+    let max_empty = Money::max_slice(&empty);
+    assert!(max_empty.is_err());
+}
+
+#[test]
+fn format_decimal_cases() {
+    let neg_five = format_decimal(-5, 2);
+    assert!(neg_five.is_ok());
+    match neg_five {
+        Ok(s) => assert!(s == "-0.05".to_string()),
+        Err(_) => assert!(false),
+    }
+
+    let zero = format_decimal(0, 2);
+    assert!(zero.is_ok());
+    match zero {
+        Ok(s) => assert!(s == "0.00".to_string()),
+        Err(_) => assert!(false),
+    }
+
+    let jpy_100 = format_decimal(100, 0);
+    assert!(jpy_100.is_ok());
+    match jpy_100 {
+        Ok(s) => assert!(s == "100".to_string()),
+        Err(_) => assert!(false),
+    }
+
+    let usd_123_45 = format_decimal(12345, 2);
+    assert!(usd_123_45.is_ok());
+    match usd_123_45 {
+        Ok(s) => assert!(s == "123.45".to_string()),
+        Err(_) => assert!(false),
+    }
+
+    let usd_neg_123_45 = format_decimal(-12345, 2);
+    assert!(usd_neg_123_45.is_ok());
+    match usd_neg_123_45 {
+        Ok(s) => assert!(s == "-123.45".to_string()),
+        Err(_) => assert!(false),
+    }
+
+    let int_5 = format_decimal(5, 0);
+    assert!(int_5.is_ok());
+    match int_5 {
+        Ok(s) => assert!(s == "5".to_string()),
+        Err(_) => assert!(false),
+    }
+
+    // Long case with scale 18
+    let long = format_decimal(1, 18);
+    assert!(long.is_ok());
+    match long {
+        Ok(s) => {
+            // 1 at scale 18 should be 0.000000000000000001
+            assert!(s == "0.000000000000000001".to_string());
+        }
+        Err(_) => assert!(false),
+    }
+}
+
+#[test]
+fn beyond_max_safe_integer() {
+    // 9_007_199_254_740_991 + 2 = 9_007_199_254_740_993
+    let base: i128 = 9_007_199_254_740_991;
+    let sum = base + 2;
+    assert!(sum == 9_007_199_254_740_993i128);
+
+    // Cross-scale compare: 90_071_992_547_410@s2 vs 9_007_199_254_741_001@s4
+    let usd = Currency::usd();
+    let a = Money::new(90_071_992_547_410, usd, 2).unwrap();
+    let b = Money::new(9_007_199_254_741_001, usd, 4).unwrap();
+
+    // Normalize: 90_071_992_547_410@s2 -> *100 = 9_007_199_254_741_000@s4
+    // Compare: 9_007_199_254_741_000 < 9_007_199_254_741_001 -> Less
+    let cmp = a.compare(b);
+    assert!(cmp.is_ok());
+    match cmp {
+        Ok(Ordering::Less) => assert!(true),
+        _ => assert!(false),
+    }
+}
+
+#[test]
+fn checked_overflow_returns_err() {
+    let usd = Currency::usd();
+    let max: i128 = i128::MAX;
+
+    // Money at i128::MAX, add 1 -> overflow
+    let m = Money::new(max, usd, 0).unwrap();
+    let overflow = m.add(Money::new(1, usd, 0).unwrap());
+    assert!(overflow.is_err());
+    match overflow {
+        Err(FinError::Overflow) => assert!(true),
+        _ => assert!(false),
+    }
+
+    // mul_int with huge factor exceeding i128::MAX (~1.7e38)
+    let m2 = Money::new(max, usd, 0).unwrap();
+    let huge = m2.mul_int(2i128);
+    assert!(huge.is_err());
+}

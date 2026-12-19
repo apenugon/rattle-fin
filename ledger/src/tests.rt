@@ -1,0 +1,126 @@
+// Copyright 2026 rattle-fin contributors
+// SPDX-License-Identifier: Apache-2.0
+
+use super::*;
+use fin_money::FinError;
+
+#[test]
+fn balanced_single_currency_passes() {
+    let postings = vec![
+        Posting { account_id: 1, currency_id: 0, amount: -100 },
+        Posting { account_id: 2, currency_id: 0, amount: 100 },
+    ];
+    let result = BalancedTx::validate(postings);
+    assert!(result.is_ok());
+}
+
+#[test]
+fn balanced_multi_currency_passes() {
+    let postings = vec![
+        Posting { account_id: 1, currency_id: 0, amount: -100 },
+        Posting { account_id: 2, currency_id: 1, amount: 50 },
+        Posting { account_id: 3, currency_id: 0, amount: 100 },
+        Posting { account_id: 4, currency_id: 1, amount: -50 },
+    ];
+    let result = BalancedTx::validate(postings);
+    assert!(result.is_ok());
+}
+
+#[test]
+fn off_by_one_cent_rejected() {
+    let postings = vec![
+        Posting { account_id: 1, currency_id: 0, amount: -100 },
+        Posting { account_id: 2, currency_id: 0, amount: 99 }, // off by 1
+    ];
+    let result = BalancedTx::validate(postings);
+    assert!(matches!(result, Err(FinError::UnbalancedLedger)));
+}
+
+#[test]
+fn interpolate_balances_exact_residual() {
+    let postings = vec![
+        Posting { account_id: 1, currency_id: 0, amount: -50 },
+        Posting { account_id: 2, currency_id: 0, amount: 30 },
+    ];
+    let result = BalancedTx::interpolate(postings, 3, 0);
+    assert!(result.is_ok());
+    // Sum should now be zero
+    if let Ok(tx) = result {
+        let postings = tx.postings();
+        let total = sum_currency(postings, 0).unwrap();
+        assert!(total == 0);
+    }
+}
+
+#[test]
+fn trial_balance_apply_preserves_zero_total() {
+    let mut tb = TrialBalance::new();
+
+    let tx1_postings = vec![
+        Posting { account_id: 1, currency_id: 0, amount: -100 },
+        Posting { account_id: 2, currency_id: 0, amount: 100 },
+    ];
+    let tx1 = BalancedTx::validate(tx1_postings);
+    assert!(tx1.is_ok());
+    let r1 = tb.apply(&tx1.unwrap());
+    assert!(r1.is_ok());
+
+    let tx2_postings = vec![
+        Posting { account_id: 1, currency_id: 0, amount: 50 },
+        Posting { account_id: 3, currency_id: 0, amount: -50 },
+    ];
+    let tx2 = BalancedTx::validate(tx2_postings);
+    assert!(tx2.is_ok());
+    let r2 = tb.apply(&tx2.unwrap());
+    assert!(r2.is_ok());
+
+    // Total for currency 0 should still be zero
+    let total = tb.total_for_currency(0);
+    assert!(total.is_ok());
+    assert!(total.unwrap() == 0);
+}
+
+#[test]
+fn trial_balance_assert_balance_exact() {
+    let mut tb = TrialBalance::new();
+
+    let postings = vec![
+        Posting { account_id: 1, currency_id: 0, amount: -75 },
+        Posting { account_id: 2, currency_id: 0, amount: 75 },
+    ];
+    let tx = BalancedTx::validate(postings).unwrap();
+    let r = tb.apply(&tx);
+    assert!(r.is_ok());
+
+    assert!(tb.assert_balance(1, 0, -75));
+    assert!(tb.assert_balance(2, 0, 75));
+    assert!(!tb.assert_balance(1, 0, -74));
+}
+
+#[test]
+fn trial_balance_rollback_on_overflow() {
+    let mut tb = TrialBalance::new();
+
+    // Create a tx that will overflow when applied twice (using i128::MAX)
+    let postings = vec![
+        Posting { account_id: 1, currency_id: 0, amount: -i128::MAX },
+        Posting { account_id: 2, currency_id: 0, amount: i128::MAX },
+    ];
+    let tx = BalancedTx::validate(postings);
+    assert!(tx.is_ok());
+
+    // Apply first time
+    let r1 = tb.apply(&tx.unwrap());
+    assert!(r1.is_ok());
+
+    // Apply again; should overflow and leave trial balance unchanged
+    let postings2 = vec![
+        Posting { account_id: 1, currency_id: 0, amount: -i128::MAX },
+        Posting { account_id: 2, currency_id: 0, amount: i128::MAX },
+    ];
+    let tx2 = BalancedTx::validate(postings2).unwrap();
+    let r2 = tb.apply(&tx2);
+    assert!(matches!(r2, Err(FinError::Overflow)));
+    assert!(tb.assert_balance(1, 0, -i128::MAX));
+    assert!(tb.assert_balance(2, 0, i128::MAX));
+}

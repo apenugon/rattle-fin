@@ -41,7 +41,12 @@ pub struct Transfer {
 
 impl Transfer {
     #[total]
-    pub fn new(from: u32, to: u32, amount: i128) -> Result<Transfer, FinError> {
+    pub fn new(from: u32, to: u32, amount: i128) -> Result<Transfer, FinError>
+        ensures {
+            (t : Transfer) → result ≡ Ok t →
+            (t.from ≡ from) × (t.to ≡ to) × (t.amount ≡ amount) × (pos 0 <ℤ t.amount) × (t.from ≢ t.to)
+        }
+    {
         if amount <= 0 || from == to {
             return Err(FinError::InvalidRatios);
         }

@@ -13,7 +13,7 @@ use core::cmp::Ordering;
 ghost { from Rattle.core.specs.Traits.Cmp use Ordering, Less, Equal, Greater };
 ghost { use Rattle.fin_money.specs.Rounding as R };
 ghost { from Rattle.fin_money.specs use ValueEq };
-ghost { from Rattle.fin_money.types use Money, Down, Up, TowardsZero, AwayFromZero, HalfUp, HalfDown, HalfEven, HalfOdd, HalfTowardsZero, HalfAwayFromZero };
+ghost { from Rattle.fin_money.types use FinError, Money, Down, Up, TowardsZero, AwayFromZero, HalfUp, HalfDown, HalfEven, HalfOdd, HalfTowardsZero, HalfAwayFromZero };
 ghost { from RattleIntegers.Integer use floor_div, magnitude, modulo, pos };
 
 /// Errors returned by verified financial operations.
@@ -45,7 +45,14 @@ pub struct Currency {
 
 impl Currency {
     #[total]
-    pub fn new(code: u32, base: u8, exponent: u8) -> Result<Currency, FinError> {
+    pub fn new(code: u32, base: u8, exponent: u8) -> Result<Currency, FinError>
+        ensures {
+            elim result [
+              | Err _ ↦ ⊤
+              | Ok c ↦ (c.code ≡ code) × (c.base ≡ base) × (c.exponent ≡ exponent) × (2 ≤ c.base) × (c.exponent ≤ 18)
+            ]
+        }
+    {
         if base < 2 || exponent > 18 {
             return Err(FinError::InvalidCurrency);
         }
@@ -53,32 +60,50 @@ impl Currency {
     }
 
     #[total]
-    pub fn usd() -> Currency { Currency { code: 0x555344, base: 10, exponent: 2 } }
+    pub fn usd() -> Currency
+        ensures { (result.code ≡ 5591876) × (result.base ≡ 10) × (result.exponent ≡ 2) }
+    { Currency { code: 0x555344, base: 10, exponent: 2 } }
 
     #[total]
-    pub fn eur() -> Currency { Currency { code: 0x455552, base: 10, exponent: 2 } }
+    pub fn eur() -> Currency
+        ensures { (result.code ≡ 4543826) × (result.base ≡ 10) × (result.exponent ≡ 2) }
+    { Currency { code: 0x455552, base: 10, exponent: 2 } }
 
     #[total]
-    pub fn gbp() -> Currency { Currency { code: 0x474250, base: 10, exponent: 2 } }
+    pub fn gbp() -> Currency
+        ensures { (result.code ≡ 4670032) × (result.base ≡ 10) × (result.exponent ≡ 2) }
+    { Currency { code: 0x474250, base: 10, exponent: 2 } }
 
     #[total]
-    pub fn jpy() -> Currency { Currency { code: 0x4A5059, base: 10, exponent: 0 } }
+    pub fn jpy() -> Currency
+        ensures { (result.code ≡ 4870233) × (result.base ≡ 10) × (result.exponent ≡ 0) }
+    { Currency { code: 0x4A5059, base: 10, exponent: 0 } }
 
     #[total]
-    pub fn kwd() -> Currency { Currency { code: 0x4B5744, base: 10, exponent: 3 } }
+    pub fn kwd() -> Currency
+        ensures { (result.code ≡ 4937540) × (result.base ≡ 10) × (result.exponent ≡ 3) }
+    { Currency { code: 0x4B5744, base: 10, exponent: 3 } }
 
     #[total]
-    pub fn chf() -> Currency { Currency { code: 0x434846, base: 10, exponent: 2 } }
+    pub fn chf() -> Currency
+        ensures { (result.code ≡ 4409414) × (result.base ≡ 10) × (result.exponent ≡ 2) }
+    { Currency { code: 0x434846, base: 10, exponent: 2 } }
 
     #[total]
-    pub fn btc() -> Currency { Currency { code: 0x425443, base: 10, exponent: 8 } }
+    pub fn btc() -> Currency
+        ensures { (result.code ≡ 4346947) × (result.base ≡ 10) × (result.exponent ≡ 8) }
+    { Currency { code: 0x425443, base: 10, exponent: 8 } }
 
     #[total]
-    pub fn mga() -> Currency { Currency { code: 0x4D4741, base: 5, exponent: 1 } }
+    pub fn mga() -> Currency
+        ensures { (result.code ≡ 5064513) × (result.base ≡ 5) × (result.exponent ≡ 1) }
+    { Currency { code: 0x4D4741, base: 5, exponent: 1 } }
 
     /// Standard ISO-4217 currency lookup by 3-letter ASCII code packed in `u32`.
     #[total]
-    pub fn from_code(code: u32) -> Option<Currency> {
+    pub fn from_code(code: u32) -> Option<Currency>
+        ensures { elim result [ | None ↦ ⊤ | Some c ↦ (c.code ≡ code) × (2 ≤ c.base) × (c.exponent ≤ 18) ] }
+    {
         if code == 0x555344 {
             Some(Currency::usd())
         } else if code == 0x455552 {
@@ -248,7 +273,14 @@ pub struct Money {
 
 impl Money {
     #[total]
-    pub fn new(amount: i128, currency: Currency, scale: u8) -> Result<Money, FinError> {
+    pub fn new(amount: i128, currency: Currency, scale: u8) -> Result<Money, FinError>
+        ensures {
+            elim result [
+              | Err _ ↦ 18 < scale
+              | Ok m ↦ (m.amount ≡ amount) × (m.currency ≡ currency) × (m.scale ≡ scale) × (m.scale ≤ 18)
+            ]
+        }
+    {
         if scale > 18 {
             return Err(FinError::InvalidScale);
         }
@@ -256,32 +288,47 @@ impl Money {
     }
 
     #[total]
-    pub fn minor(amount: i128, currency: Currency) -> Money {
+    pub fn minor(amount: i128, currency: Currency) -> Money
+        ensures { (result.amount ≡ amount) × (result.currency ≡ currency) × (result.scale ≡ currency.exponent) }
+    {
         Money { amount, currency, scale: currency.exponent }
     }
 
     #[total]
-    pub fn zero(currency: Currency) -> Money {
+    pub fn zero(currency: Currency) -> Money
+        ensures { (result.amount ≡ pos 0) × (result.currency ≡ currency) × (result.scale ≡ currency.exponent) }
+    {
         Money { amount: 0, currency, scale: currency.exponent }
     }
 
     #[total]
-    pub fn is_zero(&self) -> bool {
+    pub fn is_zero(&self) -> bool
+        ensures { (result ≡ true → self.now.amount ≡ pos 0) × (self.now.amount ≡ pos 0 → result ≡ true) }
+    {
         self.amount == 0
     }
 
     #[total]
-    pub fn is_positive(&self) -> bool {
+    pub fn is_positive(&self) -> bool
+        ensures { (result ≡ true → pos 0 <ℤ self.now.amount) × (pos 0 <ℤ self.now.amount → result ≡ true) }
+    {
         self.amount > 0
     }
 
     #[total]
-    pub fn is_negative(&self) -> bool {
+    pub fn is_negative(&self) -> bool
+        ensures { (result ≡ true → self.now.amount <ℤ pos 0) × (self.now.amount <ℤ pos 0 → result ≡ true) }
+    {
         self.amount < 0
     }
 
     #[total]
-    pub fn negate(&self) -> Result<Money, FinError> {
+    pub fn negate(&self) -> Result<Money, FinError>
+        ensures {
+            (m : Money) → result ≡ Ok m →
+            (m.amount +ℤ self.now.amount ≡ pos 0) × (m.currency ≡ self.now.currency) × (m.scale ≡ self.now.scale)
+        }
+    {
         let Some(neg) = self.amount.checked_neg() else {
             return Err(FinError::Overflow);
         };
@@ -613,7 +660,14 @@ impl Money {
 
     /// Check whether two monetary values share the exact same currency definition.
     #[total]
-    pub fn has_same_currency(self, other: Money) -> bool {
+    pub fn has_same_currency(self, other: Money) -> bool
+        ensures {
+            result ≡ true →
+            (self.currency.code ≡ other.currency.code)
+            × (self.currency.base ≡ other.currency.base)
+            × (self.currency.exponent ≡ other.currency.exponent)
+        }
+    {
         self.currency.code == other.currency.code
             && self.currency.base == other.currency.base
             && self.currency.exponent == other.currency.exponent
@@ -621,7 +675,12 @@ impl Money {
 
     /// Exact cross-scale value equality (same currency required).
     #[total]
-    pub fn has_same_amount(self, other: Money) -> Result<bool, FinError> {
+    pub fn has_same_amount(self, other: Money) -> Result<bool, FinError>
+        ensures {
+            result ≡ Ok true →
+            ValueEq self.currency.base self.amount self.scale other.amount other.scale
+        }
+    {
         match self.compare(other) {
             Ok(Ordering::Equal) => Ok(true),
             Ok(_) => Ok(false),
@@ -631,7 +690,12 @@ impl Money {
 
     /// Normalize a slice of same-currency monetary values to their maximum scale.
     #[total]
-    pub fn normalize_slice(items: &[Money]) -> Result<Vec<Money>, FinError> {
+    pub fn normalize_slice(items: &[Money]) -> Result<Vec<Money>, FinError>
+        ensures { length items.now ≡ 0 → elim result [ | Err _ ↦ ⊤ | Ok v ↦ length v ≡ 0 ] }
+    {
+        if items.is_empty() {
+            return Ok(Vec::new());
+        }
         let mut first_opt: Option<Money> = None;
         let mut max_scale: u8 = 0;
         for &item in items {
@@ -663,7 +727,13 @@ impl Money {
 
     /// Exact minimum across a non-empty slice of same-currency monetary values (cross-scale safe).
     #[total]
-    pub fn min_slice(items: &[Money]) -> Result<Money, FinError> {
+    pub fn min_slice(items: &[Money]) -> Result<Money, FinError>
+        ensures { length items.now ≡ 0 → result ≡ Err FinError.InvalidRatios }
+        ensures { elim result [ | Err _ ↦ ⊤ | Ok _ ↦ 0 < length items.now ] }
+    {
+        if items.is_empty() {
+            return Err(FinError::InvalidRatios);
+        }
         let mut best_opt: Option<Money> = None;
         for &item in items {
             match best_opt {
@@ -687,7 +757,13 @@ impl Money {
 
     /// Exact maximum across a non-empty slice of same-currency monetary values (cross-scale safe).
     #[total]
-    pub fn max_slice(items: &[Money]) -> Result<Money, FinError> {
+    pub fn max_slice(items: &[Money]) -> Result<Money, FinError>
+        ensures { length items.now ≡ 0 → result ≡ Err FinError.InvalidRatios }
+        ensures { elim result [ | Err _ ↦ ⊤ | Ok _ ↦ 0 < length items.now ] }
+    {
+        if items.is_empty() {
+            return Err(FinError::InvalidRatios);
+        }
         let mut best_opt: Option<Money> = None;
         for &item in items {
             match best_opt {
@@ -713,7 +789,10 @@ impl Money {
 /// Format an exact base-10 scaled integer `(amount, scale)` as a decimal string (e.g. `-5, 2 -> "-0.05"`).
 /// Zero floating-point operations: exact for every `i128` value.
 #[total]
-pub fn format_decimal(amount: i128, scale: u8) -> Result<String, FinError> {
+pub fn format_decimal(amount: i128, scale: u8) -> Result<String, FinError>
+    ensures { 18 < scale → result ≡ Err FinError.InvalidScale }
+    ensures { elim result [ | Err _ ↦ ⊤ | Ok s ↦ (scale ≤ 18) × (0 < length s) ] }
+{
     if scale > 18 {
         return Err(FinError::InvalidScale);
     }
@@ -774,8 +853,8 @@ pub fn format_decimal(amount: i128, scale: u8) -> Result<String, FinError> {
     }
 
     match String::from_utf8(bytes) {
-        Ok(s) => Ok(s),
-        Err(_) => Err(FinError::Overflow),
+        Ok(s) if !s.is_empty() => Ok(s),
+        _ => Err(FinError::Overflow),
     }
 }
 

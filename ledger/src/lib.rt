@@ -99,7 +99,16 @@ pub struct BalancedTx {
 impl BalancedTx {
     /// Construct a `BalancedTx` ONLY if every currency sums to exact zero.
     #[total]
-    pub fn validate(postings: Vec<Posting>) -> Result<BalancedTx, FinError> {
+    pub fn validate(postings: Vec<Posting>) -> Result<BalancedTx, FinError>
+        ensures {
+            elim result [
+              | Err _ ↦ ⊤
+              | Ok tx ↦
+                (tx.postings ≡ postings)
+                × AllCurZero (λ (p : Posting). p.currency_id) (λ (p : Posting). p.amount) tx.postings
+            ]
+        }
+    {
         let ok = match is_balanced(postings.as_slice()) {
             Ok(b) => b,
             Err(e) => return Err(e),
@@ -117,7 +126,16 @@ impl BalancedTx {
         mut postings: Vec<Posting>,
         account_id: u32,
         currency_id: u32,
-    ) -> Result<BalancedTx, FinError> {
+    ) -> Result<BalancedTx, FinError>
+        ensures {
+            elim result [
+              | Err _ ↦ ⊤
+              | Ok tx ↦
+                (length tx.postings ≡ length postings + 1)
+                × AllCurZero (λ (p : Posting). p.currency_id) (λ (p : Posting). p.amount) tx.postings
+            ]
+        }
+    {
         let cur_sum = match sum_currency(postings.as_slice(), currency_id) {
             Ok(v) => v,
             Err(e) => return Err(e),
@@ -157,13 +175,22 @@ pub struct TrialBalance {
 
 impl TrialBalance {
     #[total]
-    pub fn new() -> TrialBalance {
+    pub fn new() -> TrialBalance
+        ensures { length result.entries ≡ 0 }
+    {
         TrialBalance { entries: Vec::new() }
     }
 
     /// Apply a verified `BalancedTx` atomically (checks overflow before mutating any entry).
     #[total]
-    pub fn apply(&mut self, tx: &BalancedTx) -> Result<(), FinError> {
+    pub fn apply(&mut self, tx: &BalancedTx) -> Result<(), FinError>
+        ensures {
+            elim result [
+              | Err _ ↦ self.new.entries ≡ self.old.entries
+              | Ok _ ↦ AllCurZero (λ (e : AccountBalance). e.currency_id) (λ (e : AccountBalance). e.balance) self.new.entries
+            ]
+        }
+    {
         let ps = tx.postings();
         // Stage on a clone so overflow leaves `self` untouched (atomicity).
         let mut next_entries = self.entries.clone();
@@ -200,7 +227,9 @@ impl TrialBalance {
 
     /// Query the exact balance of `(account_id, currency_id)` (0 if untouched).
     #[total]
-    pub fn balance_of(&self, account_id: u32, currency_id: u32) -> i128 {
+    pub fn balance_of(&self, account_id: u32, currency_id: u32) -> i128
+        ensures { length self.now.entries ≡ 0 → result ≡ pos 0 }
+    {
         let mut i: usize = 0;
         'lookup: while i < self.entries.len() {
             if self.entries[i].account_id == account_id
@@ -215,7 +244,9 @@ impl TrialBalance {
 
     /// Verify an exact balance assertion for `(account_id, currency_id)`.
     #[total]
-    pub fn assert_balance(&self, account_id: u32, currency_id: u32, expected: i128) -> bool {
+    pub fn assert_balance(&self, account_id: u32, currency_id: u32, expected: i128) -> bool
+        ensures { length self.now.entries ≡ 0 → (result ≡ true → expected ≡ pos 0) }
+    {
         self.balance_of(account_id, currency_id) == expected
     }
 
@@ -243,7 +274,9 @@ impl TrialBalance {
     }
 
     #[total]
-    pub fn entries(&self) -> &[AccountBalance] {
+    pub fn entries(&self) -> &[AccountBalance]
+        ensures { result.now ≡ self.now.entries }
+    {
         self.entries.as_slice()
     }
 }

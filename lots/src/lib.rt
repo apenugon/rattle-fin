@@ -51,7 +51,21 @@ impl Lot {
         cost_currency_id: u32,
         date: u32,
         label: u32,
-    ) -> Result<Lot, FinError> {
+    ) -> Result<Lot, FinError>
+        ensures {
+            elim result [
+              | Err _ ↦ ⊤
+              | Ok l ↦
+                (pos 0 <ℤ l.units)
+                × (l.units ≡ units)
+                × (l.total_cost ≡ total_cost)
+                × (l.asset_id ≡ asset_id)
+                × (l.cost_currency_id ≡ cost_currency_id)
+                × (l.date ≡ date)
+                × (l.label ≡ label)
+            ]
+        }
+    {
         if units <= 0 {
             return Err(FinError::NegativeQuantity);
         }
@@ -77,17 +91,27 @@ pub struct LotBook {
 
 impl LotBook {
     #[total]
-    pub fn new(asset_id: u32, cost_currency_id: u32) -> LotBook {
+    pub fn new(asset_id: u32, cost_currency_id: u32) -> LotBook
+        ensures {
+            (result.asset_id ≡ asset_id)
+            × (result.cost_currency_id ≡ cost_currency_id)
+            × (length result.lots ≡ 0)
+        }
+    {
         LotBook { asset_id, cost_currency_id, lots: Vec::new() }
     }
 
     #[total]
-    pub fn lots(&self) -> &[Lot] {
+    pub fn lots(&self) -> &[Lot]
+        ensures { result.now ≡ self.now.lots }
+    {
         self.lots.as_slice()
     }
 
     #[total]
-    pub fn len(&self) -> usize {
+    pub fn len(&self) -> usize
+        ensures { result ≡ length self.now.lots }
+    {
         self.lots.len()
     }
 
@@ -545,28 +569,38 @@ pub struct Inventory {
 
 impl Inventory {
     #[total]
-    pub fn new() -> Inventory {
+    pub fn new() -> Inventory
+        ensures { (length result.books ≡ 0) × (length result.naked ≡ 0) }
+    {
         Inventory { books: Vec::new(), naked: Vec::new() }
     }
 
     #[total]
-    pub fn is_empty(&self) -> bool {
+    pub fn is_empty(&self) -> bool
+        ensures { result ≡ true → (length self.now.books ≡ 0) × (length self.now.naked ≡ 0) }
+    {
         self.books.is_empty() && self.naked.is_empty()
     }
 
     #[total]
-    pub fn books(&self) -> &[LotBook] {
+    pub fn books(&self) -> &[LotBook]
+        ensures { result.now ≡ self.now.books }
+    {
         self.books.as_slice()
     }
 
     #[total]
-    pub fn naked_positions(&self) -> &[NakedPosition] {
+    pub fn naked_positions(&self) -> &[NakedPosition]
+        ensures { result.now ≡ self.now.naked }
+    {
         self.naked.as_slice()
     }
 
     /// Add a positive-unit lot into the matching `(asset_id, cost_currency_id)` book.
     #[total]
-    pub fn add_lot(&mut self, lot: Lot) -> Result<(), FinError> {
+    pub fn add_lot(&mut self, lot: Lot) -> Result<(), FinError>
+        ensures { (self.new.naked ≡ self.old.naked) × (result ≡ Ok tt → 0 < length self.new.books) }
+    {
         let mut i: usize = 0;
         'find_book: while i < self.books.len() {
             if self.books[i].asset_id == lot.asset_id
@@ -588,7 +622,12 @@ impl Inventory {
 
     /// Add (or subtract) units of a naked (non-cost) currency position; drops entries reaching 0.
     #[total]
-    pub fn add_naked(&mut self, currency_id: u32, delta: i128) -> Result<(), FinError> {
+    pub fn add_naked(&mut self, currency_id: u32, delta: i128) -> Result<(), FinError>
+        ensures {
+            (self.new.books ≡ self.old.books)
+            × (delta ≡ pos 0 → (result ≡ Ok tt) × (self.new.naked ≡ self.old.naked))
+        }
+    {
         if delta == 0 {
             return Ok(());
         }
@@ -629,7 +668,12 @@ impl Inventory {
         method: BookingMethod,
         match_label: u32,
         mode: RoundingMode,
-    ) -> Result<RealizedDisposal, FinError> {
+    ) -> Result<RealizedDisposal, FinError>
+        ensures {
+            (self.new.naked ≡ self.old.naked)
+            × ((d : RealizedDisposal) → result ≡ Ok d → d.units_sold ≡ sell_units)
+        }
+    {
         let mut i: usize = 0;
         'find_book: while i < self.books.len() {
             if self.books[i].asset_id == asset_id
@@ -644,7 +688,12 @@ impl Inventory {
 
     /// Pool every lot book into an exact average-cost lot (preserving exact total cost basis!).
     #[total]
-    pub fn merge_average_all(&mut self, date: u32) -> Result<(), FinError> {
+    pub fn merge_average_all(&mut self, date: u32) -> Result<(), FinError>
+        ensures { (self.new.naked ≡ self.old.naked) × (length self.old.books ≡ 0 → result ≡ Ok tt) }
+    {
+        if self.books.is_empty() {
+            return Ok(());
+        }
         let mut i: usize = 0;
         'avg_all: while i < self.books.len() {
             match self.books[i].merge_average(date, 0) {
@@ -664,7 +713,12 @@ impl Inventory {
         num: i128,
         den: i128,
         mode: RoundingMode,
-    ) -> Result<(), FinError> {
+    ) -> Result<(), FinError>
+        ensures { (self.new.naked ≡ self.old.naked) × (length self.old.books ≡ 0 → result ≡ Ok tt) }
+    {
+        if self.books.is_empty() {
+            return Ok(());
+        }
         let mut i: usize = 0;
         'split_all: while i < self.books.len() {
             if self.books[i].asset_id == asset_id {
@@ -680,7 +734,12 @@ impl Inventory {
 
     /// Total units held across all books and naked positions for `currency_id`.
     #[total]
-    pub fn total_units_of(&self, currency_id: u32) -> Result<i128, FinError> {
+    pub fn total_units_of(&self, currency_id: u32) -> Result<i128, FinError>
+        ensures { (length self.now.books ≡ 0) → (length self.now.naked ≡ 0) → result ≡ Ok (pos 0) }
+    {
+        if self.books.is_empty() && self.naked.is_empty() {
+            return Ok(0);
+        }
         let mut acc: i128 = 0;
         let mut i: usize = 0;
         'sum_books: while i < self.books.len() {
@@ -711,7 +770,9 @@ impl Inventory {
 
     /// Total cost basis across all lots of `(asset_id, cost_currency_id)`.
     #[total]
-    pub fn total_cost_of(&self, asset_id: u32, cost_currency_id: u32) -> Result<i128, FinError> {
+    pub fn total_cost_of(&self, asset_id: u32, cost_currency_id: u32) -> Result<i128, FinError>
+        ensures { length self.now.books ≡ 0 → result ≡ Ok (pos 0) }
+    {
         let mut i: usize = 0;
         'find_cost: while i < self.books.len() {
             if self.books[i].asset_id == asset_id

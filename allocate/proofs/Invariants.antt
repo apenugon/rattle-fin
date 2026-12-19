@@ -8,15 +8,22 @@ from Rattle.fin_allocate.specs use
     AllBaseShares, AllInQuota, AllInQuotaEven, AllNonNegUpto, AllRemainders,
     HamiltonInner, HamiltonOuter, TailIsBase
 from Rattle.fin_allocate.crate.given use
-    allocate_first-given, apportion-given, distribute_even-given, sum_slice-given
+    allocate_first-given, apportion-given, distribute_even-given, normalize_scaled_weights-given,
+    sum_slice-given
 from Rattle.fin_money.specs.Sums use sum_z
-from RattleGenerated.Prelude use length, min, pos, ℕ, ℤ, ◌*ℤ◌, ◌+ℤ◌, ◌-◌, ◌≡◌, ◌≤◌, ◌≤ℤ◌
+from RattleGenerated.Prelude use length, min, pos, ℕ, ℤ, ⊤, ◌*ℤ◌, ◌+◌, ◌+ℤ◌, ◌-◌, ◌≡◌, ◌≤◌, ◌≤ℤ◌
 from RattleIntegers.Integer use magnitude
 from native.List use take
 
 abbrev pub sum_slice {𝓁} : sum_slice-given {𝓁, _}
 sum_slice = record {
   loop-x = λ now. now.acc +ℤ sum_z now.x-iterator ≡ sum_z now.xs.now;
+}
+
+abbrev pub normalize_scaled_weights {𝓁} : normalize_scaled_weights-given {𝓁, _}
+normalize_scaled_weights = record {
+  loop-r = λ _. ⊤;
+  loop-r-2 = λ now. length now.weights + length now.r-iterator ≡ length now.ratios.now;
 }
 
 abbrev pub apportion {𝓁} : apportion-given {𝓁, _}

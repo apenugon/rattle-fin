@@ -36,3 +36,7 @@ bazel test //...
 ```
 
 All proofs are checked with zero axioms and zero unproved modules.
+
+## License
+
+Licensed under the [Apache License, Version 2.0](LICENSE).

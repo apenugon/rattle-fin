@@ -1,0 +1,10 @@
+schema = 1
+name = "fin_money"
+kind = "lib"
+version = "0.1.0"
+toolchain = "0.3.58"
+description = "Exact money arithmetic on scaled 128-bit integers, with currencies and ten rounding modes"
+homepage = "https://github.com/apenugon/rattle-fin"
+license = "Apache-2.0"
+
+[dependencies]
